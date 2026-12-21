@@ -373,9 +373,11 @@ class IpoRepository(
                 lastFetchedAt = now
             )
         }
+        val cleanedCompanyName = GmpCalculator.cleanIpoName(incoming.companyName)
         return existing.copy(
-            ipoName = if (existing.ipoName.isBlank()) incoming.ipoName else existing.ipoName,
-            companyName = if (existing.companyName.isBlank()) incoming.companyName else existing.companyName,
+            // Refresh display names too, so earlier rows with site badges get corrected.
+            ipoName = if (cleanedCompanyName.isNotBlank()) "$cleanedCompanyName IPO" else incoming.ipoName,
+            companyName = cleanedCompanyName.ifBlank { existing.companyName },
             issuePrice = incoming.issuePrice ?: existing.issuePrice,
             priceBand = incoming.priceBand ?: existing.priceBand,
             openingDate = incoming.openingDate ?: existing.openingDate,

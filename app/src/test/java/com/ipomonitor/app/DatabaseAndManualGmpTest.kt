@@ -170,14 +170,15 @@ class DatabaseAndManualGmpTest {
     }
 
     @Test
-    fun `source manager seeds 10 sources in priority order and supports reordering`() = runTest {
+    fun `source manager seeds 11 sources in priority order and supports reordering`() = runTest {
         val sources = sourceRepo.getAllSources()
-        assertEquals(10, sources.size)
+        assertEquals(11, sources.size)
         assertEquals("InvestorGain", sources[0].sourceName)
         assertEquals("IPOWatch", sources[1].sourceName)
-        assertEquals("Chanakya Ni Pothi", sources[2].sourceName)
-        assertEquals("IPO Ji", sources[3].sourceName)
-        assertEquals("IPO Index", sources[4].sourceName)
+        assertEquals("IPOGuide", sources[2].sourceName)
+        assertEquals("Chanakya Ni Pothi", sources[3].sourceName)
+        assertEquals("IPO Ji", sources[4].sourceName)
+        assertEquals("IPO Index", sources[5].sourceName)
 
         sourceRepo.movePriority("ipowatch", -1)
         val reordered = sourceRepo.getAllSources()

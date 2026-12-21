@@ -66,6 +66,13 @@ class GmpCalculatorTest {
     }
 
     @Test
+    fun `cleans trailing status and apply labels from source company names`() {
+        assertEquals("ABC Industries", GmpCalculator.cleanIpoName("ABC Industries Closing Today Apply IPO"))
+        assertEquals("NexGen Systems", GmpCalculator.cleanIpoName("NexGen Systems Open Today Apply IPO"))
+        assertEquals("Acme Technologies", GmpCalculator.cleanIpoName("Acme Technologies Pvt. Ltd. IPO"))
+    }
+
+    @Test
     fun `flexible date parser handles Indian IPO formats`() {
         val ref = LocalDate.of(2026, 12, 17)
         assertEquals("2026-12-17", IstTimeUtils.parseFlexibleDateToIso("17-Dec", ref))

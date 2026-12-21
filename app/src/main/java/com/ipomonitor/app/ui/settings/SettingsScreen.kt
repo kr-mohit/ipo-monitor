@@ -14,6 +14,7 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
@@ -29,7 +30,6 @@ import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
-import androidx.compose.material3.pulltorefresh.PullToRefreshBox
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -75,7 +75,6 @@ data class SettingsUiState(
     val settings: AppSettings = AppSettings(),
     val sources: List<GmpSourceEntity> = emptyList(),
     val hasNotificationPermission: Boolean = true,
-    val isRefreshing: Boolean = false,
     val appUpdateState: AppUpdateState = AppUpdateState.Idle
 )
 
@@ -102,7 +101,6 @@ class SettingsViewModel(
     private val githubUpdateClient: GithubUpdateClient
 ) : ViewModel() {
 
-    private val isRefreshingFlow = MutableStateFlow(false)
     private val permissionFlow = MutableStateFlow(notificationHelper.hasNotificationPermission())
     private val appUpdateFlow = MutableStateFlow<AppUpdateState>(AppUpdateState.Idle)
 
@@ -110,14 +108,12 @@ class SettingsViewModel(
         settingsRepository.settingsFlow,
         sourceManagerRepository.observeSources(),
         permissionFlow,
-        isRefreshingFlow,
         appUpdateFlow
-    ) { settings, sources, hasPerm, refreshing, appUpdate ->
+    ) { settings, sources, hasPerm, appUpdate ->
         SettingsUiState(
             settings = settings,
             sources = sources,
             hasNotificationPermission = hasPerm,
-            isRefreshing = refreshing,
             appUpdateState = appUpdate
         )
     }.stateIn(
@@ -125,16 +121,6 @@ class SettingsViewModel(
         started = SharingStarted.WhileSubscribed(5000),
         initialValue = SettingsUiState()
     )
-
-    fun refresh() {
-        if (isRefreshingFlow.value) return
-        viewModelScope.launch {
-            isRefreshingFlow.value = true
-            permissionFlow.value = notificationHelper.hasNotificationPermission()
-            sourceManagerRepository.refreshConnectivityStatuses()
-            isRefreshingFlow.value = false
-        }
-    }
 
     fun recheckPermission() {
         permissionFlow.value = notificationHelper.hasNotificationPermission()
@@ -299,13 +285,8 @@ fun SettingsScreen(
         viewModel.installDownloadedUpdate(context)
     }
 
-    PullToRefreshBox(
-        isRefreshing = state.isRefreshing,
-        onRefresh = { viewModel.refresh() },
-        modifier = modifier.fillMaxSize()
-    ) {
-        LazyColumn(
-            modifier = Modifier
+    LazyColumn(
+            modifier = modifier
                 .fillMaxSize()
                 .testTag("settings_list"),
             contentPadding = PaddingValues(16.dp),
@@ -518,7 +499,7 @@ fun SettingsScreen(
                             verticalAlignment = Alignment.CenterVertically,
                             horizontalArrangement = Arrangement.spacedBy(10.dp)
                         ) {
-                            CircularProgressIndicator(modifier = Modifier.height(20.dp), strokeWidth = 2.dp)
+                            CircularProgressIndicator(modifier = Modifier.size(20.dp), strokeWidth = 2.dp)
                             Text("Checking for updates…", style = MaterialTheme.typography.bodyMedium)
                         }
                         is AppUpdateState.UpToDate -> Text(
@@ -584,5 +565,4 @@ fun SettingsScreen(
                 }
             }
         }
-    }
 }

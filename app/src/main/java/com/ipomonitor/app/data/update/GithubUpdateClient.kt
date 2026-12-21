@@ -55,7 +55,13 @@ class GithubUpdateClient(
             .build()
 
         httpClient.newCall(request).execute().use { response ->
-            check(response.isSuccessful) { "GitHub update check failed (HTTP ${response.code})" }
+            check(response.isSuccessful) {
+                if (response.code == 404) {
+                    "GitHub releases are not publicly accessible. The app cannot check updates from a private repository."
+                } else {
+                    "GitHub update check failed (HTTP ${response.code})"
+                }
+            }
             check(response.request.url.isHttps) { "GitHub redirected the update check away from HTTPS" }
             val root = Json.parseToJsonElement(response.body?.string().orEmpty()).jsonObject
             val tag = root["tag_name"]?.jsonPrimitive?.content

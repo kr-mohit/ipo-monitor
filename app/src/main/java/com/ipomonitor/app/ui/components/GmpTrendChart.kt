@@ -42,7 +42,7 @@ fun GmpTrendChart(
 ) {
     if (records.isEmpty()) {
         Text(
-            text = "No historical GMP snapshots recorded yet.",
+            text = "GMP trend unavailable: no historical snapshots have been recorded.",
             style = MaterialTheme.typography.bodySmall,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
             modifier = modifier.padding(vertical = 8.dp)
@@ -51,7 +51,18 @@ fun GmpTrendChart(
     }
 
     val sorted = remember(records) {
-        records.sortedWith(compareBy<GmpRecordEntity> { it.snapshotDate }.thenBy { it.fetchedAt })
+        records.filter { it.gmpRupees.isFinite() }
+            .sortedWith(compareBy<GmpRecordEntity> { it.snapshotDate }.thenBy { it.fetchedAt })
+    }
+
+    if (sorted.size < 2) {
+        Text(
+            text = "GMP trend unavailable: more historical snapshots are needed.",
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            modifier = modifier.padding(vertical = 8.dp)
+        )
+        return
     }
 
     var metricMode by remember { mutableStateOf(ChartMetricMode.RUPEES) }

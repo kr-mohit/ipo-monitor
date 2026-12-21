@@ -54,13 +54,28 @@ object GmpCalculator {
     }
 
     fun cleanIpoName(rawName: String): String {
-        return rawName
-            .replace(Regex("\\s+"), " ")
-            .replace(Regex("\\b(NSE\\s*&\\s*BSE|BSE\\s*SME|NSE\\s*SME|Mainboard|SME|IPO|Open\\s*Today|Closes\\s*Today|Upcoming)\\b", RegexOption.IGNORE_CASE), "")
-            .replace(Regex("\\b(Limited|Ltd\\.?)\\b", RegexOption.IGNORE_CASE), "")
+        var cleaned = rawName
+            .replace(Regex("<[^>]*>"), " ")
             .replace(Regex("\\s+"), " ")
             .trim()
-            .ifBlank { rawName.trim() }
+
+        // IPO pages often append status badges and calls to action to the company title.
+        // Remove only trailing labels so legitimate words inside a company name are preserved.
+        val trailingLabel = Regex(
+            "(?i)\\s+(?:apply(?:\\s+now)?|closing\\s+today|closes?\\s+today|open(?:ing)?\\s+today|upcoming|listed|closed|open|" +
+                "view\\s+details|check\\s+allotment|allotment|gmp|ipo|mainboard|sme|nse(?:\\s*&\\s*bse)?|bse)\\s*$"
+        )
+        repeat(8) {
+            val withoutLabel = cleaned.replace(trailingLabel, "").trim()
+            if (withoutLabel == cleaned) return@repeat
+            cleaned = withoutLabel
+        }
+
+        cleaned = cleaned
+            .replace(Regex("(?i)\\s+(?:private\\s+limited|pvt\\.?\\s+ltd\\.?|limited|ltd\\.?)$"), "")
+            .replace(Regex("\\s+"), " ")
+            .trim()
+        return cleaned.ifBlank { rawName.trim() }
     }
 
     fun ipoNamesMatch(nameA: String, nameB: String): Boolean {

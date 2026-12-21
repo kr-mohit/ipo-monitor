@@ -34,8 +34,8 @@ import com.ipomonitor.app.ui.theme.GreenSoftBgLight
 @Composable
 fun ElevatedPageHeader(content: @Composable () -> Unit) {
     Surface(
-        color = MaterialTheme.colorScheme.surface,
-        tonalElevation = 1.dp,
+        color = MaterialTheme.colorScheme.background,
+        tonalElevation = 0.dp,
         shadowElevation = 4.dp
     ) {
         content()
