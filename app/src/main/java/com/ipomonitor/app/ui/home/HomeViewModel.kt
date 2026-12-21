@@ -3,7 +3,6 @@ package com.ipomonitor.app.ui.home
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.viewModelScope
-import com.ipomonitor.app.data.database.dao.IpoWithDetails
 import com.ipomonitor.app.data.database.entities.GmpRecordEntity
 import com.ipomonitor.app.data.repositories.IpoRepository
 import com.ipomonitor.app.data.repositories.SettingsRepository
@@ -57,38 +56,44 @@ class HomeViewModel(
     private val selectedTabFlow = MutableStateFlow(HomeTab.CLOSING_TODAY)
     private val isRefreshingFlow = MutableStateFlow(false)
     private val errorMessageFlow = MutableStateFlow<String?>(null)
+    private val homeDataFlow = combine(
+        ipoRepository.observeHomeIpos(),
+        ipoRepository.observeLatestGmpForAllIpos()
+    ) { ipos, gmps -> ipos to gmps }
 
     val uiState: StateFlow<HomeUiState> = combine(
-        ipoRepository.observeAllIposWithDetails(),
+        homeDataFlow,
         settingsRepository.settingsFlow,
         selectedTabFlow,
         isRefreshingFlow,
         errorMessageFlow
-    ) { allIpos, settings, tab, refreshing, errorMsg ->
+    ) { homeData, settings, tab, refreshing, errorMsg ->
+        val (allIpos, latestGmps) = homeData
         val today = IstTimeUtils.todayIst()
         val todayIso = IstTimeUtils.toIsoDate(today)
         val now = System.currentTimeMillis()
         val threshold = settings.gmpThresholdPercent
 
-        val mapped = allIpos.map { entry ->
-            val latestGmp = entry.gmpRecords.maxByOrNull { it.fetchedAt }
+        val latestGmpByIpo = latestGmps.associateBy { it.ipoId }
+        val mapped = allIpos.map { ipo ->
+            val latestGmp = latestGmpByIpo[ipo.id]
             val pct = latestGmp?.let {
-                it.gmpPercentage ?: GmpCalculator.calculatePercentage(it.gmpRupees, entry.ipo.issuePrice)
+                it.gmpPercentage ?: GmpCalculator.calculatePercentage(it.gmpRupees, ipo.issuePrice)
             }
             val refTs = latestGmp?.let { it.sourceUpdatedAt ?: it.fetchedAt }
             HomeIpoItem(
-                ipoId = entry.ipo.id,
-                ipoName = entry.ipo.ipoName,
-                companyName = entry.ipo.companyName,
-                openingDate = entry.ipo.openingDate,
-                closingDate = entry.ipo.closingDate,
-                issuePrice = entry.ipo.issuePrice,
-                priceBand = entry.ipo.priceBand,
+                ipoId = ipo.id,
+                ipoName = ipo.ipoName,
+                companyName = ipo.companyName,
+                openingDate = ipo.openingDate,
+                closingDate = ipo.closingDate,
+                issuePrice = ipo.issuePrice,
+                priceBand = ipo.priceBand,
                 latestGmp = latestGmp,
                 computedGmpPercent = pct,
                 isAboveThreshold = GmpCalculator.isStrictlyAboveThreshold(pct, threshold),
                 isStale = latestGmp != null && GmpCalculator.isStale(refTs, now),
-                status = entry.ipo.status
+                status = ipo.status
             )
         }
 

@@ -1,6 +1,7 @@
 package com.ipomonitor.app.workers
 
 import android.content.Context
+import android.util.Log
 import androidx.work.CoroutineWorker
 import androidx.work.WorkerParameters
 import com.ipomonitor.app.IpoMonitorApplication
@@ -21,7 +22,8 @@ class DailyMonitoringWorker(
                 WorkScheduler.scheduleRetryForIpo(applicationContext, ipoId, delaySec)
             }
             Result.success()
-        } catch (_: Exception) {
+        } catch (e: Exception) {
+            Log.e("DailyMonitoringWorker", "Daily monitoring pass failed", e)
             Result.retry()
         }
     }

@@ -1,6 +1,7 @@
 package com.ipomonitor.app.workers
 
 import android.content.Context
+import android.util.Log
 import androidx.work.CoroutineWorker
 import androidx.work.WorkerParameters
 import com.ipomonitor.app.IpoMonitorApplication
@@ -32,7 +33,8 @@ class IpoRetryWorker(
                     Result.success()
                 }
             }
-        } catch (_: Exception) {
+        } catch (e: Exception) {
+            Log.e("IpoRetryWorker", "Retry pass failed for IPO $ipoId; scheduling another pass", e)
             WorkScheduler.scheduleRetryForIpo(
                 context = applicationContext,
                 ipoId = ipoId,

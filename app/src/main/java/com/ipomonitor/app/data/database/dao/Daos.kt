@@ -39,6 +39,9 @@ data class IpoWithDetails(
 
 @Dao
 interface IpoDao {
+    @Query("SELECT * FROM ipos ORDER BY closingDate ASC, ipoName ASC")
+    fun observeAllIpos(): Flow<List<IpoEntity>>
+
     @Transaction
     @Query("SELECT * FROM ipos ORDER BY closingDate ASC, ipoName ASC")
     fun observeAllIposWithDetails(): Flow<List<IpoWithDetails>>
@@ -69,7 +72,35 @@ interface IpoDao {
 
 @Dao
 interface GmpDao {
-    @Query("SELECT * FROM gmp_records WHERE ipoId = :ipoId ORDER BY snapshotDate ASC, fetchedAt ASC")
+    @Query(
+        """
+        SELECT g.* FROM gmp_records AS g
+        WHERE g.id = (
+            SELECT latest.id FROM gmp_records AS latest
+            WHERE latest.ipoId = g.ipoId
+            ORDER BY latest.fetchedAt DESC, latest.id DESC
+            LIMIT 1
+        )
+        """
+    )
+    fun observeLatestGmpForAllIpos(): Flow<List<GmpRecordEntity>>
+
+    @Query(
+        """
+        SELECT record.* FROM gmp_records AS record
+        WHERE record.ipoId = :ipoId AND (
+            record.isManualEntry = 1 OR record.id = (
+                SELECT latest.id FROM gmp_records AS latest
+                WHERE latest.ipoId = record.ipoId
+                  AND latest.snapshotDate = record.snapshotDate
+                  AND latest.isManualEntry = 0
+                ORDER BY latest.fetchedAt DESC, latest.id DESC
+                LIMIT 1
+            )
+        )
+        ORDER BY record.snapshotDate ASC, record.fetchedAt ASC
+        """
+    )
     fun observeGmpHistory(ipoId: String): Flow<List<GmpRecordEntity>>
 
     @Query("SELECT * FROM gmp_records WHERE ipoId = :ipoId ORDER BY fetchedAt DESC LIMIT 1")
@@ -83,6 +114,9 @@ interface GmpDao {
         """
     )
     suspend fun getAutoGmpForDate(ipoId: String, snapshotDate: String): GmpRecordEntity?
+
+    @Query("SELECT * FROM gmp_records WHERE snapshotDate = :snapshotDate AND isManualEntry = 0")
+    suspend fun getAutoGmpsForDate(snapshotDate: String): List<GmpRecordEntity>
 
     @Query("SELECT * FROM gmp_records WHERE id = :recordId")
     suspend fun getById(recordId: Long): GmpRecordEntity?
@@ -99,11 +133,17 @@ interface GmpDao {
 
 @Dao
 interface SubscriptionDao {
+    @Query("SELECT * FROM subscriptions")
+    suspend fun getAllSubscriptions(): List<SubscriptionEntity>
+
     @Query("SELECT * FROM subscriptions WHERE ipoId = :ipoId")
     suspend fun getForIpo(ipoId: String): SubscriptionEntity?
 
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun upsertSubscription(subscription: SubscriptionEntity)
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun upsertSubscriptions(subscriptions: List<SubscriptionEntity>)
 }
 
 @Dao
@@ -173,9 +213,15 @@ interface NotificationDao {
 
 @Dao
 interface IpoSourceLinkDao {
+    @Query("SELECT * FROM ipo_source_links")
+    suspend fun getAllLinks(): List<IpoSourceLinkEntity>
+
     @Query("SELECT * FROM ipo_source_links WHERE ipoId = :ipoId")
     suspend fun getLinksForIpo(ipoId: String): List<IpoSourceLinkEntity>
 
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun upsertLink(link: IpoSourceLinkEntity)
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun upsertLinks(links: List<IpoSourceLinkEntity>)
 }

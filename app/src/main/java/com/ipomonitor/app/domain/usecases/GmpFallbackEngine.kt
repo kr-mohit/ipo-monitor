@@ -16,6 +16,7 @@ import com.ipomonitor.app.data.sources.SingleIpoGmpResult
 import com.ipomonitor.app.data.sources.SourceAdapterRegistry
 import com.ipomonitor.app.utils.GmpCalculator
 import com.ipomonitor.app.utils.IstTimeUtils
+import com.ipomonitor.app.utils.HttpsUrlValidator
 
 sealed class FallbackCycleResult {
     data class Success(
@@ -26,7 +27,8 @@ sealed class FallbackCycleResult {
     data class AllSourcesFailed(
         val attemptedSources: List<String>,
         val errors: Map<String, String>,
-        val maxRetryAfterSeconds: Long?
+        val maxRetryAfterSeconds: Long?,
+        val hasRetryableFailure: Boolean
     ) : FallbackCycleResult()
 }
 
@@ -49,7 +51,8 @@ class GmpFallbackEngine(
             return FallbackCycleResult.AllSourcesFailed(
                 attemptedSources = emptyList(),
                 errors = mapOf("none" to "No GMP sources are enabled"),
-                maxRetryAfterSeconds = null
+                maxRetryAfterSeconds = null,
+                hasRetryableFailure = false
             )
         }
 
@@ -57,6 +60,7 @@ class GmpFallbackEngine(
         val attempted = mutableListOf<String>()
         val errors = mutableMapOf<String, String>()
         var maxRetryAfter: Long? = null
+        var hasRetryableFailure = false
         val now = System.currentTimeMillis()
         val todayIso = IstTimeUtils.todayIsoIst(now)
 
@@ -66,6 +70,7 @@ class GmpFallbackEngine(
             if (adapter == null) {
                 val msg = "No parser adapter for ${source.sourceName}"
                 errors[source.sourceName] = msg
+                // A configured source without an adapter cannot recover until the app is updated.
                 gmpSourceDao.upsertSource(
                     source.copy(lastError = msg, lastStatus = "Parser Required")
                 )
@@ -134,7 +139,7 @@ class GmpFallbackEngine(
                     }
 
                     // Persist verified direct URL for future fetches & manual shortcuts.
-                    result.directUrl?.takeIf { it.startsWith("https://") }?.let { url ->
+                    result.directUrl?.takeIf(HttpsUrlValidator::isValid)?.let { url ->
                         val existingLink = knownLinks[source.id]
                         ipoSourceLinkDao.upsertLink(
                             IpoSourceLinkEntity(
@@ -159,6 +164,7 @@ class GmpFallbackEngine(
 
                 is SingleIpoGmpResult.NotAvailable -> {
                     errors[source.sourceName] = result.reason
+                    hasRetryableFailure = hasRetryableFailure || !result.isPermanentError
                     if (result.retryAfterSeconds != null) {
                         maxRetryAfter = maxOf(maxRetryAfter ?: 0L, result.retryAfterSeconds)
                     }
@@ -179,7 +185,8 @@ class GmpFallbackEngine(
         return FallbackCycleResult.AllSourcesFailed(
             attemptedSources = attempted,
             errors = errors,
-            maxRetryAfterSeconds = maxRetryAfter
+            maxRetryAfterSeconds = maxRetryAfter,
+            hasRetryableFailure = hasRetryableFailure
         )
     }
 
@@ -202,15 +209,16 @@ class GmpFallbackEngine(
             snapshotDate = snapshotDate,
             isManualEntry = false
         )
-        // Preserve historical snapshots across days; within the same day append only if GMP/source changed.
-        if (existingToday != null &&
-            existingToday.gmpRupees == record.gmpRupees &&
-            existingToday.sourceName == record.sourceName &&
-            existingToday.gmpPercentage == record.gmpPercentage
-        ) {
+        // Keep one automatic snapshot per IPO per day; manual observations remain separate records.
+        if (existingToday != null) {
             val updated = existingToday.copy(
+                gmpRupees = record.gmpRupees,
+                gmpPercentage = record.gmpPercentage,
+                sourceName = record.sourceName,
+                sourceUrl = record.sourceUrl,
                 fetchedAt = fetchedAt,
-                sourceUpdatedAt = parsed.sourceUpdatedAt ?: existingToday.sourceUpdatedAt
+                sourceUpdatedAt = parsed.sourceUpdatedAt,
+                notes = null
             )
             gmpDao.updateGmpRecord(updated)
             return updated

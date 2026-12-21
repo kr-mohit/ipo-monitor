@@ -19,6 +19,7 @@ import com.ipomonitor.app.domain.usecases.FallbackCycleResult
 import com.ipomonitor.app.domain.usecases.GmpFallbackEngine
 import com.ipomonitor.app.utils.GmpCalculator
 import com.ipomonitor.app.utils.IstTimeUtils
+import com.ipomonitor.app.utils.HttpsUrlValidator
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
@@ -45,6 +46,10 @@ class IpoRepository(
     fun observeAllIposWithDetails(): Flow<List<IpoWithDetails>> =
         ipoDao.observeAllIposWithDetails()
 
+    fun observeHomeIpos() = ipoDao.observeAllIpos()
+
+    fun observeLatestGmpForAllIpos() = gmpDao.observeLatestGmpForAllIpos()
+
     fun observeIpoWithDetails(ipoId: String): Flow<IpoWithDetails?> =
         ipoDao.observeIpoWithDetails(ipoId)
 
@@ -67,8 +72,17 @@ class IpoRepository(
             val now = System.currentTimeMillis()
             val todayIso = IstTimeUtils.todayIsoIst(now)
             var anyNetworkSuccess = false
+            var usefulSourceCount = 0
             var gmpUpdates = 0
             val lastErrors = mutableListOf<String>()
+            val knownIpos = ipoDao.getAllIpos().toMutableList()
+            val knownLinksByIpoAndSource = ipoSourceLinkDao.getAllLinks()
+                .associateBy { it.ipoId to it.sourceId }
+                .toMutableMap()
+            val knownSubscriptionsByIpo = subscriptionDao.getAllSubscriptions()
+                .associateBy { it.ipoId }
+                .toMutableMap()
+            val pendingLinks = mutableListOf<IpoSourceLinkEntity>()
 
             // Fetch feeds from enabled sources that expose structured IPO/GMP/subscription feeds.
             for (source in enabledSources) {
@@ -88,56 +102,72 @@ class IpoRepository(
                 }
 
                 anyNetworkSuccess = true
+                val hasUsefulData = feed.ipos.isNotEmpty() || feed.gmps.isNotEmpty() || feed.subscriptions.isNotEmpty()
+                if (hasUsefulData) {
+                    usefulSourceCount++
+                } else {
+                    val emptyMessage = feed.statusMessage.takeIf { it != "OK" }
+                        ?: "Feed parsed successfully but contained no IPO, GMP, or subscription data"
+                    lastErrors += "${source.sourceName}: $emptyMessage"
+                }
                 gmpSourceDao.upsertSource(
                     source.copy(
                         lastSuccessfulFetch = now,
-                        lastError = null,
-                        lastStatus = feed.statusMessage.take(64)
+                        lastError = if (hasUsefulData) null else feed.statusMessage.takeIf { it != "OK" }
+                            ?: "Feed contained no structured data",
+                        lastStatus = if (hasUsefulData) feed.statusMessage.take(64)
+                            else "No data: ${feed.statusMessage}".take(64)
                     )
                 )
 
                 // Merge IPO listings safely without overwriting existing non-null fields with blanks.
+                val pendingIpos = mutableListOf<IpoEntity>()
                 for (item in feed.ipos) {
-                    val existing = findMatchingExistingIpo(item)
+                    val existing = findMatchingExistingIpo(item, knownIpos)
                     val merged = mergeIpoEntity(existing, item, now)
-                    ipoDao.upsertIpo(merged)
+                    pendingIpos += merged
+                    if (existing != null) knownIpos.removeAll { it.id == existing.id }
+                    knownIpos += merged
 
-                    item.directSourceUrl?.takeIf { it.startsWith("https://") }?.let { url ->
-                        val existingLinks = ipoSourceLinkDao.getLinksForIpo(merged.id)
-                        val matchLink = existingLinks.firstOrNull { it.sourceId == source.id }
-                        ipoSourceLinkDao.upsertLink(
-                            IpoSourceLinkEntity(
+                    item.directSourceUrl?.takeIf(HttpsUrlValidator::isValid)?.let { url ->
+                        val key = merged.id to source.id
+                        val matchLink = knownLinksByIpoAndSource[key]
+                        val updatedLink = IpoSourceLinkEntity(
                                 id = matchLink?.id ?: 0L,
                                 ipoId = merged.id,
                                 sourceId = source.id,
                                 directUrl = url,
                                 verifiedAt = now
                             )
-                        )
+                        pendingLinks += updatedLink
+                        knownLinksByIpoAndSource[key] = updatedLink
                     }
                 }
+                if (pendingIpos.isNotEmpty()) ipoDao.upsertIpos(pendingIpos)
 
                 // Merge subscription data.
+                val pendingSubscriptions = mutableListOf<SubscriptionEntity>()
                 for (sub in feed.subscriptions) {
-                    val matchedIpo = resolveIpoByIdOrName(sub.ipoId, sub.ipoName) ?: continue
-                    val existingSub = subscriptionDao.getForIpo(matchedIpo.id)
-                    subscriptionDao.upsertSubscription(
-                        SubscriptionEntity(
-                            id = existingSub?.id ?: 0L,
-                            ipoId = matchedIpo.id,
-                            qib = sub.qib ?: existingSub?.qib,
-                            nii = sub.nii ?: existingSub?.nii,
-                            retail = sub.retail ?: existingSub?.retail,
-                            overall = sub.overall ?: existingSub?.overall,
-                            sourceName = sub.sourceName,
-                            updatedAt = sub.updatedAt
-                        )
+                    val matchedIpo = resolveIpoByIdOrName(sub.ipoId, sub.ipoName, knownIpos) ?: continue
+                    val existingSub = knownSubscriptionsByIpo[matchedIpo.id]
+                    val updatedSub = SubscriptionEntity(
+                        id = existingSub?.id ?: 0L,
+                        ipoId = matchedIpo.id,
+                        qib = sub.qib ?: existingSub?.qib,
+                        nii = sub.nii ?: existingSub?.nii,
+                        retail = sub.retail ?: existingSub?.retail,
+                        overall = sub.overall ?: existingSub?.overall,
+                        sourceName = sub.sourceName,
+                        updatedAt = sub.updatedAt
                     )
+                    pendingSubscriptions += updatedSub
+                    knownSubscriptionsByIpo[matchedIpo.id] = updatedSub
                 }
+                if (pendingSubscriptions.isNotEmpty()) subscriptionDao.upsertSubscriptions(pendingSubscriptions)
 
                 // Save feed-level valid GMPs only if no higher-priority source already provided a fresh GMP today.
                 for (gmp in feed.gmps) {
-                    val matchedIpo = resolveIpoByIdOrName(gmp.ipoId, gmp.ipoName) ?: continue
+                    val matchedIpo = resolveIpoByIdOrName(gmp.ipoId, gmp.ipoName, knownIpos) ?: continue
                     val issuePrice = matchedIpo.issuePrice ?: gmp.issuePriceHint
                     if (!GmpCalculator.isValidGmpRupees(gmp.gmpRupees, issuePrice)) continue
 
@@ -148,16 +178,18 @@ class IpoRepository(
 
                     if (existingToday == null || source.priority <= existingPriority) {
                         val pct = GmpCalculator.calculatePercentage(gmp.gmpRupees, issuePrice)
-                        if (existingToday != null &&
-                            existingToday.gmpRupees == gmp.gmpRupees &&
-                            existingToday.sourceName == gmp.sourceName
-                        ) {
+                        if (existingToday != null) {
                             gmpDao.updateGmpRecord(
                                 existingToday.copy(
+                                    gmpRupees = gmp.gmpRupees,
+                                    gmpPercentage = pct,
+                                    sourceName = gmp.sourceName,
+                                    sourceUrl = gmp.sourceUrl,
                                     fetchedAt = now,
-                                    sourceUpdatedAt = gmp.sourceUpdatedAt ?: existingToday.sourceUpdatedAt
+                                    sourceUpdatedAt = gmp.sourceUpdatedAt
                                 )
                             )
+                            gmpUpdates++
                         } else {
                             gmpDao.insertGmpRecord(
                                 GmpRecordEntity(
@@ -178,23 +210,32 @@ class IpoRepository(
                 }
             }
 
+            if (pendingLinks.isNotEmpty()) ipoSourceLinkDao.upsertLinks(pendingLinks)
+
             // For active/closing-today IPOs, ensure priority fallback runs (e.g., InvestorGain -> IPOWatch -> ...).
-            val allIpos = ipoDao.getAllIpos()
+            val allIpos = knownIpos
             if (resolveClosingTodayViaFallback && anyNetworkSuccess) {
                 val activeTargets = allIpos.filter {
                     it.closingDate == todayIso || it.status == IpoStatus.OPEN
-                }.take(15)
-                for (ipo in activeTargets) {
+                }
+                val haveFreshFeedGmp = gmpDao.getAutoGmpsForDate(todayIso)
+                    .asSequence()
+                    .filter { !GmpCalculator.isStale(it.sourceUpdatedAt ?: it.fetchedAt, now) }
+                    .map { it.ipoId }
+                    .toSet()
+                val targetsNeedingFallback = activeTargets.filter { it.id !in haveFreshFeedGmp }.take(15)
+                for (ipo in targetsNeedingFallback) {
                     if (fallbackEngine.executeSingleFallbackCycle(ipo) is FallbackCycleResult.Success) {
                         gmpUpdates++
                     }
                 }
             }
 
-            val errorMsg = if (!anyNetworkSuccess) {
-                lastErrors.firstOrNull() ?: "Network unavailable. Showing saved local data."
-            } else {
-                null
+            val errorMsg = when {
+                !anyNetworkSuccess -> lastErrors.firstOrNull() ?: "Network unavailable. Showing saved local data."
+                usefulSourceCount == 0 -> "No enabled source returned usable structured data. ${lastErrors.take(3).joinToString("; ")}".take(240)
+                lastErrors.isNotEmpty() -> "Updated from $usefulSourceCount source(s); ${lastErrors.size} source(s) failed or returned no data."
+                else -> null
             }
             RefreshSummary(allIpos.size, gmpUpdates, errorMsg)
         }
@@ -265,16 +306,16 @@ class IpoRepository(
         gmpDao.deleteManualGmpRecord(recordId)
     }
 
-    private suspend fun findMatchingExistingIpo(item: ParsedIpoItem): IpoEntity? {
-        ipoDao.getIpoById(item.id)?.let { return it }
-        return ipoDao.getAllIpos().firstOrNull {
+    private fun findMatchingExistingIpo(item: ParsedIpoItem, knownIpos: List<IpoEntity>): IpoEntity? {
+        knownIpos.firstOrNull { it.id == item.id }?.let { return it }
+        return knownIpos.firstOrNull {
             GmpCalculator.ipoNamesMatch(it.companyName, item.companyName)
         }
     }
 
-    private suspend fun resolveIpoByIdOrName(id: String, name: String): IpoEntity? {
-        ipoDao.getIpoById(id)?.let { return it }
-        return ipoDao.getAllIpos().firstOrNull {
+    private fun resolveIpoByIdOrName(id: String, name: String, knownIpos: List<IpoEntity>): IpoEntity? {
+        knownIpos.firstOrNull { it.id == id }?.let { return it }
+        return knownIpos.firstOrNull {
             GmpCalculator.ipoNamesMatch(it.companyName, name) ||
                 GmpCalculator.ipoNamesMatch(it.ipoName, name)
         }

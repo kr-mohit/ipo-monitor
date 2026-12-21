@@ -4,6 +4,7 @@ import com.ipomonitor.app.data.database.dao.GmpSourceDao
 import com.ipomonitor.app.data.database.entities.GmpSourceEntity
 import com.ipomonitor.app.data.sources.SourceAdapterRegistry
 import com.ipomonitor.app.data.sources.SourceCatalog
+import com.ipomonitor.app.utils.HttpsUrlValidator
 import kotlinx.coroutines.flow.Flow
 
 class SourceManagerRepository(
@@ -57,8 +58,8 @@ class SourceManagerRepository(
         if (cleanName.isBlank()) {
             return Result.failure(IllegalArgumentException("Source name cannot be empty"))
         }
-        if (!cleanUrl.startsWith("https://", ignoreCase = true)) {
-            return Result.failure(IllegalArgumentException("Source URL must start with https://"))
+        if (!HttpsUrlValidator.isValid(cleanUrl)) {
+            return Result.failure(IllegalArgumentException("Enter a valid HTTPS URL with a hostname"))
         }
 
         val current = getAllSources()

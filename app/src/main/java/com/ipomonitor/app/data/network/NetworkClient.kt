@@ -2,6 +2,7 @@ package com.ipomonitor.app.data.network
 
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
+import com.ipomonitor.app.utils.HttpsUrlValidator
 import okhttp3.OkHttpClient
 import okhttp3.Request
 import okhttp3.Response
@@ -31,8 +32,8 @@ class NetworkClient(
     private val okHttpClient: OkHttpClient = defaultOkHttpClient()
 ) {
     suspend fun fetchHtml(url: String): HttpFetchResult = withContext(Dispatchers.IO) {
-        if (!url.startsWith("https://", ignoreCase = true)) {
-            return@withContext HttpFetchResult.NetworkFailure("Only HTTPS URLs are permitted")
+        if (!HttpsUrlValidator.isValid(url)) {
+            return@withContext HttpFetchResult.NetworkFailure("A valid HTTPS URL with a hostname is required")
         }
 
         val request = Request.Builder()
@@ -47,6 +48,9 @@ class NetworkClient(
 
         try {
             okHttpClient.newCall(request).execute().use { response: Response ->
+                if (!response.request.url.isHttps) {
+                    return@withContext HttpFetchResult.NetworkFailure("Redirected URL did not use HTTPS")
+                }
                 val code = response.code
                 if (code == 429 || code in 500..599) {
                     val retryAfter = response.header("Retry-After")?.toLongOrNull()

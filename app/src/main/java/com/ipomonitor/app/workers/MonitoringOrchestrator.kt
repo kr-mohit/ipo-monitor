@@ -64,7 +64,7 @@ class MonitoringOrchestrator(
                         cycle.maxRetryAfterSeconds ?: DEFAULT_RETRY_DELAY_SECONDS
                     )
                     handleFailedCycle(ipo, existingState, cycle, settings, todayIso, nowMillis, delaySec)
-                    retryTargets += ipo.id to delaySec
+                    if (cycle.hasRetryableFailure) retryTargets += ipo.id to delaySec
                 }
             }
         }
@@ -112,7 +112,8 @@ class MonitoringOrchestrator(
                     cycle.maxRetryAfterSeconds ?: DEFAULT_RETRY_DELAY_SECONDS
                 )
                 handleFailedCycle(ipo, existingState, cycle, settings, todayIso, nowMillis, delaySec)
-                RetryPassOutcome.ScheduleNext(delaySec)
+                if (cycle.hasRetryableFailure) RetryPassOutcome.ScheduleNext(delaySec)
+                else RetryPassOutcome.Completed
             }
         }
     }
@@ -187,10 +188,10 @@ class MonitoringOrchestrator(
                 monitoringDate = todayIso,
                 failedCycles = newFailedCycles,
                 lastAttemptAt = nowMillis,
-                nextRetryAt = nowMillis + (delaySeconds * 1000L),
+                nextRetryAt = if (failure.hasRetryableFailure) nowMillis + (delaySeconds * 1000L) else null,
                 failureNotificationSent = failureNotifSent,
                 aboveThresholdNotificationSent = existingState?.aboveThresholdNotificationSent ?: false,
-                monitoringActive = true,
+                monitoringActive = failure.hasRetryableFailure,
                 lastFailureReason = failureReason
             )
         )
