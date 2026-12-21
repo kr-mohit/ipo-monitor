@@ -1,5 +1,6 @@
 package com.ipomonitor.app.data.repositories
 
+import android.content.Context
 import com.ipomonitor.app.data.database.dao.GmpSourceDao
 import com.ipomonitor.app.data.database.entities.GmpSourceEntity
 import com.ipomonitor.app.data.sources.SourceAdapterRegistry
@@ -9,7 +10,8 @@ import kotlinx.coroutines.flow.Flow
 
 class SourceManagerRepository(
     private val gmpSourceDao: GmpSourceDao,
-    private val adapterRegistry: SourceAdapterRegistry
+    private val adapterRegistry: SourceAdapterRegistry,
+    private val context: Context? = null
 ) {
     fun observeSources(): Flow<List<GmpSourceEntity>> = gmpSourceDao.observeSources()
 
@@ -17,6 +19,19 @@ class SourceManagerRepository(
         val existing = gmpSourceDao.getAllSources()
         if (existing.isEmpty()) {
             gmpSourceDao.insertIgnore(SourceCatalog.defaultSources)
+            context?.getSharedPreferences("source_catalog_migrations", Context.MODE_PRIVATE)
+                ?.edit()?.putBoolean("ipoguide_added_v1", true)?.apply()
+            return
+        }
+
+        val migrationPreferences = context?.getSharedPreferences("source_catalog_migrations", Context.MODE_PRIVATE)
+        if (migrationPreferences != null && !migrationPreferences.getBoolean("ipoguide_added_v1", false)) {
+            val ipoguide = SourceCatalog.defaultSources.first { it.id == "ipoguide" }
+            if (existing.none { it.id == ipoguide.id }) {
+                val nextPriority = (existing.maxOfOrNull { it.priority } ?: 0) + 1
+                gmpSourceDao.insertIgnore(listOf(ipoguide.copy(priority = nextPriority)))
+            }
+            migrationPreferences.edit().putBoolean("ipoguide_added_v1", true).apply()
         }
     }
 
@@ -104,6 +119,8 @@ class SourceManagerRepository(
             val renumbered = missing.mapIndexed { idx, s -> s.copy(priority = currentMax + idx + 1) }
             gmpSourceDao.insertIgnore(renumbered)
         }
+        context?.getSharedPreferences("source_catalog_migrations", Context.MODE_PRIVATE)
+            ?.edit()?.putBoolean("ipoguide_added_v1", true)?.apply()
     }
 
     suspend fun refreshConnectivityStatuses() {

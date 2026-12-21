@@ -26,13 +26,20 @@ class BootRecoveryReceiver : BroadcastReceiver() {
                     WorkScheduler.scheduleDailyMonitoring(
                         context = context.applicationContext,
                         hourIst = settings.monitoringHourIst,
-                        minuteIst = settings.monitoringMinuteIst
+                        minuteIst = settings.monitoringMinuteIst,
+                        notificationHourIst = settings.notificationHourIst,
+                        notificationMinuteIst = settings.notificationMinuteIst
                     )
                     WorkScheduler.scheduleMissedNoonRecoveryIfNeeded(
                         context = context.applicationContext,
                         lastDailyRunAt = settings.lastDailyRunAt,
                         hourIst = settings.monitoringHourIst,
                         minuteIst = settings.monitoringMinuteIst
+                    )
+                    WorkScheduler.scheduleMissedThresholdNotificationIfNeeded(
+                        context = context.applicationContext,
+                        hourIst = settings.notificationHourIst,
+                        minuteIst = settings.notificationMinuteIst
                     )
                 }
 

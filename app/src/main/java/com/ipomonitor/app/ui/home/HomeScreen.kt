@@ -9,8 +9,11 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.pager.HorizontalPager
+import androidx.compose.foundation.pager.rememberPagerState
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Tab
@@ -18,12 +21,17 @@ import androidx.compose.material3.TabRow
 import androidx.compose.material3.Text
 import androidx.compose.material3.pulltorefresh.PullToRefreshBox
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.launch
 import com.ipomonitor.app.ui.components.EmptyStateBox
 import com.ipomonitor.app.ui.components.ErrorBanner
 import com.ipomonitor.app.ui.components.FinancialCard
@@ -39,6 +47,23 @@ fun HomeScreen(
     modifier: Modifier = Modifier
 ) {
     val state by viewModel.uiState.collectAsStateWithLifecycle()
+    val pagerState = rememberPagerState(pageCount = { HomeTab.entries.size })
+    val scope = rememberCoroutineScope()
+
+    LaunchedEffect(pagerState) {
+        snapshotFlow { pagerState.settledPage }
+            .distinctUntilChanged()
+            .collect { page ->
+                HomeTab.entries.getOrNull(page)?.let { tab ->
+                    if (tab != state.selectedTab) viewModel.selectTab(tab)
+                }
+            }
+    }
+    LaunchedEffect(state.selectedTab) {
+        if (pagerState.currentPage != state.selectedTab.ordinal) {
+            pagerState.animateScrollToPage(state.selectedTab.ordinal)
+        }
+    }
 
     Column(modifier = modifier.fillMaxSize()) {
         TabRow(
@@ -53,7 +78,7 @@ fun HomeScreen(
                 }
                 Tab(
                     selected = state.selectedTab == tab,
-                    onClick = { viewModel.selectTab(tab) },
+                    onClick = { scope.launch { pagerState.animateScrollToPage(tab.ordinal) } },
                     text = {
                         Text(
                             text = if (count > 0) "${tab.title} ($count)" else tab.title,
@@ -69,55 +94,67 @@ fun HomeScreen(
             ErrorBanner(message = msg)
         }
 
-        PullToRefreshBox(
-            isRefreshing = state.isRefreshing,
-            onRefresh = { viewModel.refresh(initial = false) },
+        HorizontalPager(
+            state = pagerState,
             modifier = Modifier.fillMaxSize()
-        ) {
-            val activeList = when (state.selectedTab) {
+        ) { page ->
+            val tab = HomeTab.entries[page]
+            val listState = rememberLazyListState()
+            val activeList = when (tab) {
                 HomeTab.CLOSING_TODAY -> state.closingToday
                 HomeTab.UPCOMING -> state.upcoming
                 HomeTab.RECENT -> state.recent
             }
 
-            if (activeList.isEmpty()) {
-                LazyColumn(
-                    modifier = Modifier.fillMaxSize(),
-                    contentPadding = PaddingValues(16.dp)
-                ) {
-                    item {
-                        val (title, subtitle) = when (state.selectedTab) {
-                            HomeTab.CLOSING_TODAY ->
-                                "No IPOs Closing Today" to "Swipe down to refresh live IPO schedules and GMP."
-                            HomeTab.UPCOMING ->
-                                "No Upcoming IPOs Found" to "Swipe down to fetch upcoming mainboard and SME IPOs."
-                            HomeTab.RECENT ->
-                                "No Recent IPOs Recorded" to "Recently closed IPOs will appear here once loaded."
-                        }
-                        EmptyStateBox(title = title, subtitle = subtitle)
+            LaunchedEffect(tab) { listState.scrollToItem(0) }
+            LaunchedEffect(state.isRefreshing) {
+                if (!state.isRefreshing) listState.animateScrollToItem(0)
+            }
+
+            PullToRefreshBox(
+                isRefreshing = state.isRefreshing,
+                onRefresh = { viewModel.refresh(initial = false) },
+                modifier = Modifier.fillMaxSize()
+            ) {
+                if (activeList.isEmpty()) {
+                    val (title, subtitle) = when (tab) {
+                        HomeTab.CLOSING_TODAY ->
+                            "No IPOs Closing Today" to "Swipe down to refresh live IPO schedules and GMP."
+                        HomeTab.UPCOMING ->
+                            "No Upcoming IPOs Found" to "Swipe down to fetch upcoming mainboard and SME IPOs."
+                        HomeTab.RECENT ->
+                            "No Recent IPOs Recorded" to "Recently closed IPOs will appear here once loaded."
                     }
-                }
-            } else {
-                LazyColumn(
-                    modifier = Modifier.fillMaxSize(),
-                    contentPadding = PaddingValues(16.dp),
-                    verticalArrangement = Arrangement.spacedBy(12.dp)
-                ) {
-                    items(activeList, key = { it.ipoId }) { item ->
-                        when (state.selectedTab) {
-                            HomeTab.CLOSING_TODAY -> ClosingTodayCard(
-                                item = item,
-                                thresholdPercent = state.thresholdPercent,
-                                onClick = { onIpoClick(item.ipoId) }
-                            )
-                            HomeTab.UPCOMING -> UpcomingIpoCard(
-                                item = item,
-                                onClick = { onIpoClick(item.ipoId) }
-                            )
-                            HomeTab.RECENT -> RecentIpoCard(
-                                item = item,
-                                onClick = { onIpoClick(item.ipoId) }
-                            )
+                    LazyColumn(
+                        modifier = Modifier.fillMaxSize(),
+                        state = listState,
+                        contentPadding = PaddingValues(16.dp)
+                    ) {
+                        item { EmptyStateBox(title = title, subtitle = subtitle) }
+                    }
+                } else {
+                    LazyColumn(
+                        modifier = Modifier.fillMaxSize(),
+                        state = listState,
+                        contentPadding = PaddingValues(16.dp),
+                        verticalArrangement = Arrangement.spacedBy(12.dp)
+                    ) {
+                        items(activeList, key = { it.ipoId }) { item ->
+                            when (tab) {
+                                HomeTab.CLOSING_TODAY -> ClosingTodayCard(
+                                    item = item,
+                                    thresholdPercent = state.thresholdPercent,
+                                    onClick = { onIpoClick(item.ipoId) }
+                                )
+                                HomeTab.UPCOMING -> UpcomingIpoCard(
+                                    item = item,
+                                    onClick = { onIpoClick(item.ipoId) }
+                                )
+                                HomeTab.RECENT -> RecentIpoCard(
+                                    item = item,
+                                    onClick = { onIpoClick(item.ipoId) }
+                                )
+                            }
                         }
                     }
                 }
@@ -294,7 +331,7 @@ private fun RecentIpoCard(
     item: HomeIpoItem,
     onClick: () -> Unit
 ) {
-    FinancialCard(onClick = onClick) {
+    FinancialCard(highlightedGreen = item.isAboveThreshold, onClick = onClick) {
         Text(
             text = item.ipoName,
             style = MaterialTheme.typography.titleMedium

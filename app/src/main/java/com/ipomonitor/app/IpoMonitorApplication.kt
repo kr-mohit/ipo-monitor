@@ -32,13 +32,20 @@ class IpoMonitorApplication : Application(), Configuration.Provider {
                     WorkScheduler.scheduleDailyMonitoring(
                         context = this@IpoMonitorApplication,
                         hourIst = settings.monitoringHourIst,
-                        minuteIst = settings.monitoringMinuteIst
+                        minuteIst = settings.monitoringMinuteIst,
+                        notificationHourIst = settings.notificationHourIst,
+                        notificationMinuteIst = settings.notificationMinuteIst
                     )
                     WorkScheduler.scheduleMissedNoonRecoveryIfNeeded(
                         context = this@IpoMonitorApplication,
                         lastDailyRunAt = settings.lastDailyRunAt,
                         hourIst = settings.monitoringHourIst,
                         minuteIst = settings.monitoringMinuteIst
+                    )
+                    WorkScheduler.scheduleMissedThresholdNotificationIfNeeded(
+                        context = this@IpoMonitorApplication,
+                        hourIst = settings.notificationHourIst,
+                        minuteIst = settings.notificationMinuteIst
                     )
                 }
             }

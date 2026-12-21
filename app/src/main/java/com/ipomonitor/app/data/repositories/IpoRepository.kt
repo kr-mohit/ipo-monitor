@@ -13,6 +13,7 @@ import com.ipomonitor.app.data.database.entities.IpoSourceLinkEntity
 import com.ipomonitor.app.data.database.entities.NotificationRecordEntity
 import com.ipomonitor.app.data.database.entities.SubscriptionEntity
 import com.ipomonitor.app.data.sources.ParsedIpoItem
+import com.ipomonitor.app.data.sources.SourceFeedResult
 import com.ipomonitor.app.data.sources.SourceAdapterRegistry
 import com.ipomonitor.app.domain.models.IpoStatus
 import com.ipomonitor.app.domain.usecases.FallbackCycleResult
@@ -21,7 +22,13 @@ import com.ipomonitor.app.utils.GmpCalculator
 import com.ipomonitor.app.utils.IstTimeUtils
 import com.ipomonitor.app.utils.HttpsUrlValidator
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
+import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.sync.Semaphore
 import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withPermit
 import kotlinx.coroutines.sync.withLock
 
 data class RefreshSummary(
@@ -62,6 +69,9 @@ class IpoRepository(
     suspend fun getIpoWithDetails(ipoId: String): IpoWithDetails? =
         ipoDao.getIpoWithDetails(ipoId)
 
+    suspend fun getLatestGmpForIpo(ipoId: String): GmpRecordEntity? =
+        gmpDao.getLatestGmpForIpo(ipoId)
+
     suspend fun refreshAllListingsAndGmp(resolveClosingTodayViaFallback: Boolean = true): RefreshSummary {
         return refreshMutex.withLock {
             val enabledSources = sourceManagerRepository.getEnabledSources()
@@ -84,15 +94,32 @@ class IpoRepository(
                 .toMutableMap()
             val pendingLinks = mutableListOf<IpoSourceLinkEntity>()
 
-            // Fetch feeds from enabled sources that expose structured IPO/GMP/subscription feeds.
-            for (source in enabledSources) {
-                val adapter = adapterRegistry.getAdapter(source.adapterIdentifier) ?: continue
-                val overrideUrl = if (source.isCustom || source.sourceUrl != adapter.defaultUrl) {
-                    source.sourceUrl
-                } else {
-                    null
-                }
-                val feed = adapter.fetchFeed(overrideUrl)
+            // Fetch feeds with bounded concurrency, then merge in priority order.
+            val feedResults = coroutineScope {
+                val semaphore = Semaphore(3)
+                enabledSources.map { source ->
+                    async {
+                        val adapter = adapterRegistry.getAdapter(source.adapterIdentifier)
+                            ?: return@async source to null
+                        val overrideUrl = if (source.isCustom || source.sourceUrl != adapter.defaultUrl) {
+                            source.sourceUrl
+                        } else {
+                            null
+                        }
+                        val result = try {
+                            semaphore.withPermit { adapter.fetchFeed(overrideUrl) }
+                        } catch (cancelled: CancellationException) {
+                            throw cancelled
+                        } catch (e: Exception) {
+                            SourceFeedResult(isSuccess = false, statusMessage = e.message ?: "Unexpected parser failure")
+                        }
+                        source to result
+                    }
+                }.awaitAll()
+            }
+
+            for ((source, feedResult) in feedResults) {
+                val feed = feedResult ?: continue
                 if (!feed.isSuccess) {
                     lastErrors += "${source.sourceName}: ${feed.statusMessage}"
                     gmpSourceDao.upsertSource(

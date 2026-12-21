@@ -3,9 +3,135 @@ package com.ipomonitor.app.data.sources
 import com.ipomonitor.app.data.database.entities.IpoEntity
 import com.ipomonitor.app.data.network.HttpFetchResult
 import com.ipomonitor.app.data.network.NetworkClient
+import com.ipomonitor.app.domain.models.IpoStatus
 import com.ipomonitor.app.utils.GmpCalculator
 import com.ipomonitor.app.utils.IstTimeUtils
 import org.jsoup.Jsoup
+import java.time.Instant
+
+class IpoGuideAdapter(
+    networkClient: NetworkClient
+) : BaseHtmlSourceAdapter(networkClient) {
+    override val id: String = "ipoguide"
+    override val defaultName: String = "IPOGuide"
+    override val defaultUrl: String = "https://www.ipoguide.in/gmp.php?filter=all"
+    override val adapterIdentifier: String = "ipoguide"
+    override val supportsDirectGmp: Boolean = true
+
+    override suspend fun fetchFeed(baseUrlOverride: String?): SourceFeedResult {
+        val fetch = networkClient.fetchHtml(baseUrlOverride ?: defaultUrl)
+        if (fetch !is HttpFetchResult.Success) return feedFailureFromHttp(fetch)
+
+        val doc = Jsoup.parse(fetch.body, fetch.finalUrl)
+        val table = doc.select("table").firstOrNull { candidate ->
+            val headers = candidate.select("thead th, thead td").ifEmpty {
+                candidate.selectFirst("tr")?.select("th,td").orEmpty()
+            }.joinToString(" ") { it.text().lowercase() }
+            ("ipo" in headers || "company" in headers) && "gmp" in headers
+        } ?: return SourceFeedResult(
+            isSuccess = false,
+            statusMessage = "IPOGuide GMP table was not found"
+        )
+
+        val headerCells = table.select("thead tr").firstOrNull()?.select("th,td")
+            ?: table.selectFirst("tr")?.select("th,td")
+            ?: emptyList()
+        val headers = headerCells.map { it.text().lowercase() }
+        val companyIndex = headers.indexOfFirst { "ipo" in it || "company" in it }
+        val priceIndex = headers.indexOfFirst { "price band" in it || it == "price" }
+        val gmpIndex = headers.indexOfFirst { "gmp" in it }
+        if (companyIndex < 0 || gmpIndex < 0) {
+            return SourceFeedResult(isSuccess = false, statusMessage = "IPOGuide GMP table columns changed")
+        }
+
+        val ipos = mutableListOf<ParsedIpoItem>()
+        val gmps = mutableListOf<ParsedGmpItem>()
+        val rows = table.select("tbody tr").ifEmpty { table.select("tr").drop(1) }
+        for (row in rows) {
+            val cells = row.select("td")
+            if (companyIndex >= cells.size || gmpIndex >= cells.size) continue
+            val companyCell = cells[companyIndex]
+            val rawName = companyCell.selectFirst("a")?.text()?.trim()
+                ?.takeIf { it.isNotBlank() } ?: companyCell.text().trim()
+            val companyName = GmpCalculator.cleanIpoName(
+                rawName.replace(Regex("(?i)\\s+(OPEN|UPCOMING|CLOSED|LISTED)$"), "")
+            )
+            if (companyName.isBlank()) continue
+
+            val ipoId = GmpCalculator.normalizeIpoId(companyName)
+            val priceBand = cells.getOrNull(priceIndex)
+                ?.text()
+                ?.trim()
+                ?.takeIf { it.isNotBlank() && it != "-" && it != "—" }
+            val issuePrice = parseUpperIssuePrice(priceBand)
+            val rawStatus = Regex("(?i)closing today|open|upcoming|draft|closed|listed")
+                .find(rawName)?.value
+            val status = when (rawStatus?.lowercase()) {
+                "open", "closing today" -> IpoStatus.OPEN
+                "closed" -> IpoStatus.CLOSED
+                "listed" -> IpoStatus.LISTED
+                else -> IpoStatus.UPCOMING
+            }
+            val directUrl = companyCell.selectFirst("a[href]")?.absUrl("href")
+                ?.takeIf { it.startsWith("https://", ignoreCase = true) }
+            val gmpText = cells[gmpIndex].text().trim()
+            val updateText = Regex("(?i)\\d{1,2}[- ]?[a-z]{3}(?:[- ]?\\d{4})?\\s+\\d{1,2}:\\d{2}(?:\\s*(?:AM|PM))?")
+                .find(gmpText)?.value?.replace(",", "")
+            val updatedAt = IstTimeUtils.parseSourceTimestampMillis(updateText)
+            val snapshotDate = updatedAt?.let {
+                Instant.ofEpochMilli(it).atZone(IstTimeUtils.IST_ZONE).toLocalDate().toString()
+            }
+
+            ipos += ParsedIpoItem(
+                id = ipoId,
+                ipoName = "$companyName IPO",
+                companyName = companyName,
+                issuePrice = issuePrice,
+                priceBand = priceBand,
+                status = status,
+                directSourceUrl = directUrl
+            )
+
+            val gmp = parseRupeeGmp(gmpText)
+            if (gmp != null && GmpCalculator.isValidGmpRupees(gmp, issuePrice)) {
+                gmps += ParsedGmpItem(
+                    ipoId = ipoId,
+                    ipoName = "$companyName IPO",
+                    gmpRupees = gmp,
+                    sourceName = defaultName,
+                    sourceUrl = directUrl ?: fetch.finalUrl,
+                    sourceUpdatedAt = updatedAt ?: System.currentTimeMillis(),
+                    issuePriceHint = issuePrice,
+                    snapshotDate = snapshotDate
+                )
+            }
+        }
+
+        return SourceFeedResult(
+            ipos = ipos,
+            gmps = gmps,
+            statusMessage = "Loaded ${ipos.size} IPOs (${gmps.size} with GMP) from IPOGuide"
+        )
+    }
+
+    override suspend fun fetchGmpForIpo(
+        ipo: IpoEntity,
+        knownDirectUrl: String?,
+        baseUrlOverride: String?
+    ): SingleIpoGmpResult {
+        val feed = fetchFeed(baseUrlOverride)
+        if (!feed.isSuccess) return SingleIpoGmpResult.NotAvailable(feed.statusMessage, isPermanentError = feed.isPermanentError)
+        val gmp = feed.gmps.firstOrNull {
+            GmpCalculator.ipoNamesMatch(ipo.companyName, it.ipoName) ||
+                GmpCalculator.ipoNamesMatch(ipo.ipoName, it.ipoName)
+        } ?: return SingleIpoGmpResult.NotAvailable("GMP is not available for ${ipo.ipoName} on IPOGuide")
+        val directUrl = feed.ipos.firstOrNull { it.id == gmp.ipoId }?.directSourceUrl
+        return SingleIpoGmpResult.Found(
+            gmp = gmp.copy(ipoId = ipo.id, ipoName = ipo.ipoName),
+            directUrl = directUrl
+        )
+    }
+}
 
 class FinowingsAdapter(
     networkClient: NetworkClient
@@ -148,6 +274,7 @@ class SourceAdapterRegistry(
     private val adapters: Map<String, GmpSourceAdapter> = customAdapters ?: listOf(
         InvestorGainAdapter(networkClient),
         IpoWatchAdapter(networkClient),
+        IpoGuideAdapter(networkClient),
         ChanakyaAdapter(networkClient),
         IpoJiAdapter(networkClient),
         IpoIndexAdapter(networkClient),

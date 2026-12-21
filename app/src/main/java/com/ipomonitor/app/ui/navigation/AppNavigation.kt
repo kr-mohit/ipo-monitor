@@ -2,6 +2,7 @@ package com.ipomonitor.app.ui.navigation
 
 import android.net.Uri
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.History
 import androidx.compose.material.icons.filled.Notifications
@@ -36,6 +37,7 @@ import com.ipomonitor.app.ui.home.HomeScreen
 import com.ipomonitor.app.ui.home.HomeViewModel
 import com.ipomonitor.app.ui.notifications.NotificationHistoryScreen
 import com.ipomonitor.app.ui.notifications.NotificationHistoryViewModel
+import com.ipomonitor.app.ui.components.ElevatedPageHeader
 import com.ipomonitor.app.ui.settings.SettingsScreen
 import com.ipomonitor.app.ui.settings.SettingsViewModel
 import com.ipomonitor.app.ui.sources.SourceManagerScreen
@@ -93,11 +95,13 @@ fun IpoMonitorNavHost(
         factory = SettingsViewModel.Factory(
             container.settingsRepository,
             container.sourceManagerRepository,
-            container.notificationHelper
+            container.notificationHelper,
+            container.githubUpdateClient
         )
     )
 
     Scaffold(
+        contentWindowInsets = WindowInsets(0, 0, 0, 0),
         topBar = {
             if (isTopLevel) {
                 val title = when (currentRoute) {
@@ -107,7 +111,9 @@ fun IpoMonitorNavHost(
                     AppRoute.Settings.route -> "Settings"
                     else -> "IPO Monitor"
                 }
-                TopAppBar(title = { Text(title) })
+                ElevatedPageHeader {
+                    TopAppBar(title = { Text(title) })
+                }
             }
         },
         bottomBar = {

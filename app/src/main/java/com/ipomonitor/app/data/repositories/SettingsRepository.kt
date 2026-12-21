@@ -27,6 +27,8 @@ class SettingsRepository(private val context: Context) {
         val DAILY_MONITORING_ENABLED = booleanPreferencesKey("daily_monitoring_enabled")
         val MONITORING_HOUR_IST = intPreferencesKey("monitoring_hour_ist")
         val MONITORING_MINUTE_IST = intPreferencesKey("monitoring_minute_ist")
+        val NOTIFICATION_HOUR_IST = intPreferencesKey("notification_hour_ist")
+        val NOTIFICATION_MINUTE_IST = intPreferencesKey("notification_minute_ist")
         val LAST_DAILY_RUN_AT = longPreferencesKey("last_daily_run_at")
         val LAST_DAILY_RUN_SUMMARY = stringPreferencesKey("last_daily_run_summary")
     }
@@ -40,7 +42,9 @@ class SettingsRepository(private val context: Context) {
             } ?: DarkModePreference.LIGHT,
             dailyMonitoringEnabled = prefs[Keys.DAILY_MONITORING_ENABLED] ?: true,
             monitoringHourIst = prefs[Keys.MONITORING_HOUR_IST] ?: 12,
-            monitoringMinuteIst = prefs[Keys.MONITORING_MINUTE_IST] ?: 0,
+            monitoringMinuteIst = prefs[Keys.MONITORING_MINUTE_IST] ?: 15,
+            notificationHourIst = prefs[Keys.NOTIFICATION_HOUR_IST] ?: 12,
+            notificationMinuteIst = prefs[Keys.NOTIFICATION_MINUTE_IST] ?: 30,
             lastDailyRunAt = prefs[Keys.LAST_DAILY_RUN_AT],
             lastDailyRunSummary = prefs[Keys.LAST_DAILY_RUN_SUMMARY]
         )
@@ -69,6 +73,13 @@ class SettingsRepository(private val context: Context) {
         context.settingsDataStore.edit {
             it[Keys.MONITORING_HOUR_IST] = hour.coerceIn(0, 23)
             it[Keys.MONITORING_MINUTE_IST] = minute.coerceIn(0, 59)
+        }
+    }
+
+    suspend fun setNotificationTimeIst(hour: Int, minute: Int) {
+        context.settingsDataStore.edit {
+            it[Keys.NOTIFICATION_HOUR_IST] = hour.coerceIn(0, 23)
+            it[Keys.NOTIFICATION_MINUTE_IST] = minute.coerceIn(0, 59)
         }
     }
 

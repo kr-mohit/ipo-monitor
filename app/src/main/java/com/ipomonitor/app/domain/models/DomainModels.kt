@@ -24,7 +24,9 @@ data class AppSettings(
     val darkMode: DarkModePreference = DarkModePreference.LIGHT,
     val dailyMonitoringEnabled: Boolean = true,
     val monitoringHourIst: Int = 12,
-    val monitoringMinuteIst: Int = 0,
+    val monitoringMinuteIst: Int = 15,
+    val notificationHourIst: Int = 12,
+    val notificationMinuteIst: Int = 30,
     val lastDailyRunAt: Long? = null,
     val lastDailyRunSummary: String? = null
 )

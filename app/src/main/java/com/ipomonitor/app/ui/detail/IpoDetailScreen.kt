@@ -57,6 +57,7 @@ import com.ipomonitor.app.data.database.entities.GmpRecordEntity
 import com.ipomonitor.app.ui.components.EmptyStateBox
 import com.ipomonitor.app.ui.components.ErrorBanner
 import com.ipomonitor.app.ui.components.FinancialCard
+import com.ipomonitor.app.ui.components.ElevatedPageHeader
 import com.ipomonitor.app.ui.components.GmpTrendChart
 import com.ipomonitor.app.ui.components.InfoKeyValueRow
 import com.ipomonitor.app.ui.components.StatusPill
@@ -85,19 +86,21 @@ fun IpoDetailScreen(
     Scaffold(
         modifier = modifier,
         topBar = {
-            TopAppBar(
-                title = {
-                    Text(
-                        text = state.ipo?.ipoName ?: "IPO Details",
-                        maxLines = 1
-                    )
-                },
-                navigationIcon = {
-                    IconButton(onClick = onBack) {
-                        Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Back")
+            ElevatedPageHeader {
+                TopAppBar(
+                    title = {
+                        Text(
+                            text = state.ipo?.ipoName ?: "IPO Details",
+                            maxLines = 1
+                        )
+                    },
+                    navigationIcon = {
+                        IconButton(onClick = onBack) {
+                            Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Back")
+                        }
                     }
-                }
-            )
+                )
+            }
         }
     ) { innerPadding ->
         PullToRefreshBox(

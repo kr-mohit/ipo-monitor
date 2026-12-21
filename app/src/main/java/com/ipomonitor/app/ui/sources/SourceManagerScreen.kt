@@ -54,6 +54,7 @@ import com.ipomonitor.app.data.repositories.SourceManagerRepository
 import com.ipomonitor.app.data.sources.SourceAdapterRegistry
 import com.ipomonitor.app.ui.components.ErrorBanner
 import com.ipomonitor.app.ui.components.FinancialCard
+import com.ipomonitor.app.ui.components.ElevatedPageHeader
 import com.ipomonitor.app.ui.components.StatusPill
 import com.ipomonitor.app.utils.BrokerLauncher
 import com.ipomonitor.app.utils.IstTimeUtils
@@ -158,19 +159,21 @@ fun SourceManagerScreen(
     Scaffold(
         modifier = modifier,
         topBar = {
-            TopAppBar(
-                title = { Text("GMP Source Manager") },
-                navigationIcon = {
-                    IconButton(onClick = onBack) {
-                        Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Back")
+            ElevatedPageHeader {
+                TopAppBar(
+                    title = { Text("GMP Source Manager") },
+                    navigationIcon = {
+                        IconButton(onClick = onBack) {
+                            Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Back")
+                        }
+                    },
+                    actions = {
+                        TextButton(onClick = { viewModel.restoreDefaults() }) {
+                            Text("Restore")
+                        }
                     }
-                },
-                actions = {
-                    TextButton(onClick = { viewModel.restoreDefaults() }) {
-                        Text("Restore")
-                    }
-                }
-            )
+                )
+            }
         },
         floatingActionButton = {
             FloatingActionButton(onClick = { showAddDialog = true }) {

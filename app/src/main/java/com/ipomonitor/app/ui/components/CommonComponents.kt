@@ -32,6 +32,17 @@ import com.ipomonitor.app.ui.theme.GreenSoftBgDark
 import com.ipomonitor.app.ui.theme.GreenSoftBgLight
 
 @Composable
+fun ElevatedPageHeader(content: @Composable () -> Unit) {
+    Surface(
+        color = MaterialTheme.colorScheme.surface,
+        tonalElevation = 1.dp,
+        shadowElevation = 4.dp
+    ) {
+        content()
+    }
+}
+
+@Composable
 fun FinancialCard(
     modifier: Modifier = Modifier,
     highlightedGreen: Boolean = false,

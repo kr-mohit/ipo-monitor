@@ -17,6 +17,7 @@ import com.ipomonitor.app.data.database.entities.IpoEntity
 import com.ipomonitor.app.data.database.entities.NotificationRecordEntity
 import com.ipomonitor.app.data.database.entities.SubscriptionEntity
 import com.ipomonitor.app.data.network.NetworkClient
+import com.ipomonitor.app.data.update.GithubUpdateClient
 import com.ipomonitor.app.data.repositories.IpoRepository
 import com.ipomonitor.app.data.repositories.SettingsRepository
 import com.ipomonitor.app.data.repositories.SourceManagerRepository
@@ -317,7 +318,12 @@ class ComposeUiTest {
 
     @Test
     fun `settings and source manager screens display controls without watchlist`() {
-        val settingsVm = SettingsViewModel(settingsRepo, sourceRepo, notificationHelper)
+        val settingsVm = SettingsViewModel(
+            settingsRepo,
+            sourceRepo,
+            notificationHelper,
+            GithubUpdateClient(ApplicationProvider.getApplicationContext())
+        )
         var openedSources = false
         composeRule.setContent {
             IpoMonitorTheme {

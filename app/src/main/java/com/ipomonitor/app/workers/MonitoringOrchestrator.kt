@@ -13,6 +13,8 @@ import com.ipomonitor.app.domain.usecases.GmpFallbackEngine
 import com.ipomonitor.app.notifications.NotificationHelper
 import com.ipomonitor.app.utils.GmpCalculator
 import com.ipomonitor.app.utils.IstTimeUtils
+import java.time.Instant
+import java.time.LocalTime
 
 data class DailyMonitoringOutcome(
     val closingTodayCount: Int,
@@ -133,7 +135,9 @@ class MonitoringOrchestrator(
         val meetsThreshold = GmpCalculator.isStrictlyAboveThreshold(pct, settings.gmpThresholdPercent)
 
         var alertSent = existingState?.aboveThresholdNotificationSent ?: false
-        if (ipo.closingDate == todayIso && isFresh && meetsThreshold && !alertSent) {
+        if (ipo.closingDate == todayIso && isFresh && meetsThreshold && !alertSent &&
+            isNotificationTimeReached(settings, nowMillis)
+        ) {
             notificationHelper.sendAboveThresholdAlert(
                 ipo = ipo,
                 gmp = savedRecord,
@@ -156,6 +160,48 @@ class MonitoringOrchestrator(
                 lastFailureReason = null
             )
         )
+    }
+
+    suspend fun runThresholdNotificationPass(nowMillis: Long = System.currentTimeMillis()): Int {
+        val todayIso = IstTimeUtils.todayIsoIst(nowMillis)
+        val settings = settingsRepository.getSettings()
+        if (!isNotificationTimeReached(settings, nowMillis)) return 0
+
+        var sentOrRecorded = 0
+        for (ipo in ipoDao.getIposClosingOn(todayIso)) {
+            val existingState = retryStateDao.getRetryState(ipo.id, todayIso)
+            if (existingState?.aboveThresholdNotificationSent == true) continue
+            val gmp = ipoRepository.getLatestGmpForIpo(ipo.id) ?: continue
+            if (gmp.snapshotDate != todayIso || gmp.isManualEntry) continue
+            val referenceTs = gmp.sourceUpdatedAt ?: gmp.fetchedAt
+            if (GmpCalculator.isStale(referenceTs, nowMillis)) continue
+            val pct = gmp.gmpPercentage ?: GmpCalculator.calculatePercentage(gmp.gmpRupees, ipo.issuePrice)
+            if (!GmpCalculator.isStrictlyAboveThreshold(pct, settings.gmpThresholdPercent)) continue
+
+            notificationHelper.sendAboveThresholdAlert(ipo, gmp, settings.notificationsEnabled)
+            retryStateDao.upsertRetryState(
+                RetryStateEntity(
+                    id = existingState?.id ?: 0L,
+                    ipoId = ipo.id,
+                    monitoringDate = todayIso,
+                    failedCycles = existingState?.failedCycles ?: 0,
+                    lastAttemptAt = existingState?.lastAttemptAt ?: nowMillis,
+                    nextRetryAt = existingState?.nextRetryAt,
+                    failureNotificationSent = existingState?.failureNotificationSent ?: false,
+                    aboveThresholdNotificationSent = true,
+                    monitoringActive = existingState?.monitoringActive ?: false,
+                    lastFailureReason = existingState?.lastFailureReason
+                )
+            )
+            sentOrRecorded++
+        }
+        return sentOrRecorded
+    }
+
+    private fun isNotificationTimeReached(settings: AppSettings, nowMillis: Long): Boolean {
+        val currentTime = Instant.ofEpochMilli(nowMillis).atZone(IstTimeUtils.IST_ZONE).toLocalTime()
+        val notificationTime = LocalTime.of(settings.notificationHourIst, settings.notificationMinuteIst)
+        return !currentTime.isBefore(notificationTime)
     }
 
     private suspend fun handleFailedCycle(

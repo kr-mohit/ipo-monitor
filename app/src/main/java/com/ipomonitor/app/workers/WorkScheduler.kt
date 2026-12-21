@@ -17,6 +17,7 @@ import java.util.concurrent.TimeUnit
 
 object WorkScheduler {
     const val PERIODIC_DAILY_WORK_NAME = "ipo_monitor_daily_noon_periodic"
+    const val PERIODIC_NOTIFICATION_WORK_NAME = "ipo_monitor_threshold_notification_periodic"
     const val RECOVERY_DAILY_WORK_NAME = "ipo_monitor_daily_recovery"
     const val MANUAL_MONITORING_WORK_NAME = "ipo_monitor_manual_check"
     private const val RETRY_WORK_PREFIX = "ipo_monitor_retry_"
@@ -30,7 +31,9 @@ object WorkScheduler {
     fun scheduleDailyMonitoring(
         context: Context,
         hourIst: Int = 12,
-        minuteIst: Int = 0
+        minuteIst: Int = 15,
+        notificationHourIst: Int = 12,
+        notificationMinuteIst: Int = 30
     ) {
         val delayMillis = computeDelayUntilNextIstTimeMillis(hourIst, minuteIst)
         val periodicRequest = PeriodicWorkRequestBuilder<DailyMonitoringWorker>(24, TimeUnit.HOURS)
@@ -44,17 +47,48 @@ object WorkScheduler {
             ExistingPeriodicWorkPolicy.UPDATE,
             periodicRequest
         )
+        scheduleThresholdNotification(context, notificationHourIst, notificationMinuteIst)
+    }
+
+    fun scheduleThresholdNotification(context: Context, hourIst: Int, minuteIst: Int) {
+        val delayMillis = computeDelayUntilNextIstTimeMillis(hourIst, minuteIst)
+        val request = PeriodicWorkRequestBuilder<ThresholdNotificationWorker>(24, TimeUnit.HOURS)
+            .setInitialDelay(delayMillis, TimeUnit.MILLISECONDS)
+            .setConstraints(networkConstraints())
+            .setBackoffCriteria(BackoffPolicy.EXPONENTIAL, 5, TimeUnit.MINUTES)
+            .build()
+        WorkManager.getInstance(context).enqueueUniquePeriodicWork(
+            PERIODIC_NOTIFICATION_WORK_NAME,
+            ExistingPeriodicWorkPolicy.UPDATE,
+            request
+        )
+    }
+
+    fun scheduleMissedThresholdNotificationIfNeeded(context: Context, hourIst: Int, minuteIst: Int) {
+        val now = ZonedDateTime.now(IstTimeUtils.IST_ZONE)
+        val target = now.withHour(hourIst.coerceIn(0, 23))
+            .withMinute(minuteIst.coerceIn(0, 59)).withSecond(0).withNano(0)
+        if (now.isBefore(target)) return
+        val request = OneTimeWorkRequestBuilder<ThresholdNotificationWorker>()
+            .setConstraints(networkConstraints())
+            .build()
+        WorkManager.getInstance(context).enqueueUniqueWork(
+            "ipo_monitor_threshold_notification_recovery",
+            ExistingWorkPolicy.KEEP,
+            request
+        )
     }
 
     fun cancelDailyMonitoring(context: Context) {
         WorkManager.getInstance(context).cancelUniqueWork(PERIODIC_DAILY_WORK_NAME)
+        WorkManager.getInstance(context).cancelUniqueWork(PERIODIC_NOTIFICATION_WORK_NAME)
     }
 
     fun scheduleMissedNoonRecoveryIfNeeded(
         context: Context,
         lastDailyRunAt: Long?,
         hourIst: Int = 12,
-        minuteIst: Int = 0
+        minuteIst: Int = 15
     ) {
         val nowZoned = ZonedDateTime.now(IstTimeUtils.IST_ZONE)
         val todayTarget = nowZoned.withHour(hourIst).withMinute(minuteIst).withSecond(0).withNano(0)
