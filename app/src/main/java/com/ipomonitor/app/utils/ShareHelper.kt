@@ -4,57 +4,50 @@ import android.content.Context
 import android.content.Intent
 import com.ipomonitor.app.data.database.entities.GmpRecordEntity
 import com.ipomonitor.app.data.database.entities.IpoEntity
+import java.net.URLEncoder
+import java.nio.charset.StandardCharsets
+import java.util.Locale
 
 object ShareHelper {
+    const val SHARE_LINK_BASE_URL = "https://kr-mohit.github.io/ipo-monitor/"
+
+    fun buildDetailLink(ipoId: String): String {
+        val encodedId = URLEncoder.encode(ipoId, StandardCharsets.UTF_8.name())
+        return "$SHARE_LINK_BASE_URL?ipo=$encodedId"
+    }
+
+    fun formatCompactPercentage(percent: Double?): String {
+        if (percent == null || !percent.isFinite()) return "Unavailable"
+        return if (percent % 1.0 == 0.0) {
+            "${percent.toInt()}%"
+        } else {
+            String.format(Locale.ENGLISH, "%.2f%%", percent).trimEnd('0').trimEnd('.')
+                .let { if (it.endsWith("%")) it else "$it%" }
+        }
+    }
+
     fun buildShareText(ipo: IpoEntity, latestGmp: GmpRecordEntity?): String {
-        val gmpRupeesText = if (latestGmp != null) {
-            GmpCalculator.formatRupees(latestGmp.gmpRupees)
+        val gmpText = if (latestGmp != null) {
+            val computedPct = GmpCalculator.calculatePercentage(latestGmp.gmpRupees, ipo.issuePrice)
+                ?: latestGmp.gmpPercentage
+            if (computedPct != null) {
+                formatCompactPercentage(computedPct)
+            } else {
+                GmpCalculator.formatRupees(latestGmp.gmpRupees)
+            }
         } else {
             "Unavailable"
-        }
-        val gmpPercentText = if (latestGmp != null) {
-            val computedPct = latestGmp.gmpPercentage
-                ?: GmpCalculator.calculatePercentage(latestGmp.gmpRupees, ipo.issuePrice)
-            GmpCalculator.formatPercentage(computedPct)
-        } else {
-            "Unavailable"
-        }
-        val issuePriceText = ipo.issuePrice?.let { GmpCalculator.formatRupees(it) }
-            ?: ipo.priceBand
-            ?: "TBA"
-        val closingDateText = IstTimeUtils.formatDateDisplay(ipo.closingDate)
-        val timestampText = if (latestGmp != null) {
-            val ts = latestGmp.sourceUpdatedAt ?: latestGmp.fetchedAt
-            IstTimeUtils.formatDateTimeDisplay(ts)
-        } else {
-            "Unavailable"
-        }
-        val sourceText = when {
-            latestGmp == null -> "Unavailable"
-            latestGmp.isManualEntry -> "Manually entered"
-            else -> latestGmp.sourceName
         }
 
+        val closingDateText = IstTimeUtils.formatFullDateDisplay(ipo.closingDate)
+        val detailLink = buildDetailLink(ipo.id)
+
         return buildString {
-            appendLine("IPO UPDATE")
-            appendLine()
-            appendLine("IPO Name: ${ipo.ipoName}")
-            appendLine()
-            appendLine("Company: ${ipo.companyName}")
-            appendLine()
-            appendLine("GMP: $gmpRupeesText")
-            appendLine()
-            appendLine("GMP Percentage: $gmpPercentText")
-            appendLine()
-            appendLine("Issue Price: $issuePriceText")
-            appendLine()
-            appendLine("Closing Date: $closingDateText")
-            appendLine()
-            appendLine("GMP Last Updated: $timestampText")
-            appendLine()
-            appendLine("Source: $sourceText")
-            appendLine()
-            append("GMP is unofficial and is not a guarantee of listing gains.")
+            appendLine("IPO Alert!")
+            appendLine(ipo.ipoName)
+            appendLine("GMP: $gmpText")
+            appendLine("Closing date: $closingDateText")
+            append("View Details -> $detailLink")
         }
     }
 
@@ -62,7 +55,7 @@ object ShareHelper {
         val shareText = buildShareText(ipo, latestGmp)
         val sendIntent = Intent(Intent.ACTION_SEND).apply {
             type = "text/plain"
-            putExtra(Intent.EXTRA_SUBJECT, "IPO UPDATE - ${ipo.ipoName}")
+            putExtra(Intent.EXTRA_SUBJECT, "IPO Alert! - ${ipo.ipoName}")
             putExtra(Intent.EXTRA_TEXT, shareText)
         }
         val chooser = Intent.createChooser(sendIntent, "Share IPO via").apply {

@@ -12,7 +12,11 @@ import kotlinx.coroutines.launch
 class BootRecoveryReceiver : BroadcastReceiver() {
     override fun onReceive(context: Context, intent: Intent) {
         val action = intent.action ?: return
-        if (action != Intent.ACTION_BOOT_COMPLETED && action != Intent.ACTION_MY_PACKAGE_REPLACED) {
+        if (action != Intent.ACTION_BOOT_COMPLETED &&
+            action != Intent.ACTION_MY_PACKAGE_REPLACED &&
+            action != Intent.ACTION_TIME_CHANGED &&
+            action != Intent.ACTION_TIMEZONE_CHANGED
+        ) {
             return
         }
 
@@ -28,19 +32,22 @@ class BootRecoveryReceiver : BroadcastReceiver() {
                         hourIst = settings.monitoringHourIst,
                         minuteIst = settings.monitoringMinuteIst,
                         notificationHourIst = settings.notificationHourIst,
-                        notificationMinuteIst = settings.notificationMinuteIst
+                        notificationMinuteIst = settings.notificationMinuteIst,
+                        replaceExistingPeriodic = false
                     )
-                    WorkScheduler.scheduleMissedNoonRecoveryIfNeeded(
+                    val queuedDailyRecovery = WorkScheduler.scheduleMissedNoonRecoveryIfNeeded(
                         context = context.applicationContext,
                         lastDailyRunAt = settings.lastDailyRunAt,
                         hourIst = settings.monitoringHourIst,
                         minuteIst = settings.monitoringMinuteIst
                     )
-                    WorkScheduler.scheduleMissedThresholdNotificationIfNeeded(
-                        context = context.applicationContext,
-                        hourIst = settings.notificationHourIst,
-                        minuteIst = settings.notificationMinuteIst
-                    )
+                    if (!queuedDailyRecovery) {
+                        WorkScheduler.scheduleMissedThresholdNotificationIfNeeded(
+                            context = context.applicationContext,
+                            hourIst = settings.notificationHourIst,
+                            minuteIst = settings.notificationMinuteIst
+                        )
+                    }
                 }
 
                 val todayIso = IstTimeUtils.todayIsoIst()

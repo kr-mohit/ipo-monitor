@@ -207,6 +207,19 @@ interface NotificationDao {
         sinceMillis: Long
     ): Int
 
+    @Query(
+        """
+        SELECT COUNT(*) FROM notifications
+        WHERE ipoId = :ipoId
+          AND notificationType = :type
+          AND deliverySucceeded = 1
+        """
+    )
+    suspend fun countDeliveredNotifications(
+        ipoId: String,
+        type: NotificationType
+    ): Int
+
     @Insert(onConflict = OnConflictStrategy.ABORT)
     suspend fun insertNotification(record: NotificationRecordEntity): Long
 }

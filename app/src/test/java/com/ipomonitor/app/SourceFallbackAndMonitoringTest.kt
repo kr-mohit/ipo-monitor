@@ -9,8 +9,10 @@ import androidx.work.WorkInfo
 import androidx.work.WorkManager
 import androidx.work.testing.WorkManagerTestInitHelper
 import com.ipomonitor.app.data.database.AppDatabase
+import com.ipomonitor.app.data.database.entities.GmpRecordEntity
 import com.ipomonitor.app.data.database.entities.GmpSourceEntity
 import com.ipomonitor.app.data.database.entities.IpoEntity
+import com.ipomonitor.app.data.database.entities.NotificationRecordEntity
 import com.ipomonitor.app.data.network.NetworkClient
 import com.ipomonitor.app.data.repositories.IpoRepository
 import com.ipomonitor.app.data.repositories.SettingsRepository
@@ -318,5 +320,113 @@ class SourceFallbackAndMonitoringTest {
         assertEquals(1, retryInfos.size)
         assertEquals(WorkInfo.State.ENQUEUED, retryInfos.first().state)
         assertEquals(NetworkType.CONNECTED, retryInfos.first().constraints.requiredNetworkType)
+
+        // Threshold notification backup work should not require network connectivity.
+        val notifInfos = WorkManager.getInstance(context)
+            .getWorkInfosForUniqueWork(WorkScheduler.PERIODIC_NOTIFICATION_WORK_NAME)
+            .get()
+        assertEquals(1, notifInfos.size)
+        assertEquals(WorkInfo.State.ENQUEUED, notifInfos.first().state)
+        assertEquals(NetworkType.NOT_REQUIRED, notifInfos.first().constraints.requiredNetworkType)
+    }
+
+    @Test
+    fun `delivered above threshold notification is never sent again on another day`() = runTest {
+        seedThreeSources()
+        val ipo = makeClosingTodayIpo(100.0)
+        db.ipoDao().upsertIpo(ipo)
+
+        val twoDaysAgo = System.currentTimeMillis() - (2L * 24L * 3600L * 1000L)
+        db.notificationDao().insertNotification(
+            NotificationRecordEntity(
+                ipoId = ipo.id,
+                ipoName = ipo.ipoName,
+                notificationType = NotificationType.GMP_ABOVE_THRESHOLD,
+                gmpPercentage = 25.0,
+                sourceName = "InvestorGain",
+                message = "Already notified earlier",
+                createdAt = twoDaysAgo,
+                deliveryAttempted = true,
+                deliverySucceeded = true
+            )
+        )
+
+        val todayIso = IstTimeUtils.todayIsoIst()
+        val afterAlertMillis = ZonedDateTime.now(IstTimeUtils.IST_ZONE)
+            .withHour(14).withMinute(0).withSecond(0).withNano(0)
+            .toInstant().toEpochMilli()
+        val gmp = GmpRecordEntity(
+            ipoId = ipo.id,
+            gmpRupees = 30.0,
+            gmpPercentage = 30.0,
+            sourceName = "InvestorGain",
+            sourceUrl = "https://www.investorgain.com/",
+            sourceUpdatedAt = afterAlertMillis,
+            fetchedAt = afterAlertMillis,
+            snapshotDate = todayIso,
+            isManualEntry = false
+        )
+        db.gmpDao().insertGmpRecord(gmp)
+
+        val (_, orchestrator) = buildStack(emptyMap())
+        val sent = orchestrator.runThresholdNotificationPass(afterAlertMillis)
+        assertEquals(0, sent)
+        assertEquals(1, db.notificationDao().observeAllNotifications().first().size)
+    }
+
+    @Test
+    fun `threshold pass recalculates percentage from live issue price instead of trusting stale cached percentage`() = runTest {
+        seedThreeSources()
+        // Issue price updated to 150, while cached gmpPercentage is stale at 25% (25/100).
+        // Actual GMP % is 25 / 150 = 16.67% (below 20% threshold).
+        val ipo = makeClosingTodayIpo(150.0)
+        db.ipoDao().upsertIpo(ipo)
+
+        val todayIso = IstTimeUtils.todayIsoIst()
+        val afterAlertMillis = ZonedDateTime.now(IstTimeUtils.IST_ZONE)
+            .withHour(14).withMinute(0).withSecond(0).withNano(0)
+            .toInstant().toEpochMilli()
+        db.gmpDao().insertGmpRecord(
+            GmpRecordEntity(
+                ipoId = ipo.id,
+                gmpRupees = 25.0,
+                gmpPercentage = 25.0,
+                sourceName = "InvestorGain",
+                sourceUrl = "https://www.investorgain.com/",
+                sourceUpdatedAt = afterAlertMillis,
+                fetchedAt = afterAlertMillis,
+                snapshotDate = todayIso,
+                isManualEntry = false
+            )
+        )
+
+        val (_, orchestrator) = buildStack(emptyMap())
+        val sent = orchestrator.runThresholdNotificationPass(afterAlertMillis)
+        assertEquals(0, sent)
+        assertEquals(0, db.notificationDao().observeAllNotifications().first().size)
+    }
+
+    @Test
+    fun `daily monitoring pass with afternoon timestamp sends alert for strictly above threshold`() = runTest {
+        seedThreeSources()
+        val ipo = makeClosingTodayIpo(100.0)
+        db.ipoDao().upsertIpo(ipo)
+
+        val afterAlertMillis = ZonedDateTime.now(IstTimeUtils.IST_ZONE)
+            .withHour(14).withMinute(0).withSecond(0).withNano(0)
+            .toInstant().toEpochMilli()
+        val a1 = FakeAdapter("investorgain", "InvestorGain", "https://www.investorgain.com/", "investorgain") {
+            SingleIpoGmpResult.Found(
+                ParsedGmpItem(it.id, it.ipoName, 25.0, "InvestorGain", "https://www.investorgain.com/gmp/1", afterAlertMillis)
+            )
+        }
+        val (_, orchestrator) = buildStack(mapOf("investorgain" to a1))
+        orchestrator.runDailyMonitoringPass(afterAlertMillis)
+        assertEquals(1, db.notificationDao().observeAllNotifications().first().size)
+
+        // Running threshold pass right after must NOT duplicate the notification.
+        val secondSent = orchestrator.runThresholdNotificationPass(afterAlertMillis + 60_000L)
+        assertEquals(0, secondSent)
+        assertEquals(1, db.notificationDao().observeAllNotifications().first().size)
     }
 }

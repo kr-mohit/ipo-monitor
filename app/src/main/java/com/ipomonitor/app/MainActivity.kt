@@ -30,7 +30,7 @@ class MainActivity : ComponentActivity() {
         enableEdgeToEdge()
 
         val app = application as IpoMonitorApplication
-        pendingDeepLinkIpoId = intent?.getStringExtra(NotificationHelper.EXTRA_IPO_ID)
+        pendingDeepLinkIpoId = extractDeepLinkIpoId(intent)
 
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
             !app.container.notificationHelper.hasNotificationPermission()
@@ -55,9 +55,31 @@ class MainActivity : ComponentActivity() {
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
         setIntent(intent)
-        val ipoId = intent.getStringExtra(NotificationHelper.EXTRA_IPO_ID)
+        val ipoId = extractDeepLinkIpoId(intent)
         if (!ipoId.isNullOrBlank()) {
             pendingDeepLinkIpoId = ipoId
+        }
+    }
+
+    private fun extractDeepLinkIpoId(intent: Intent?): String? {
+        if (intent == null) return null
+        intent.getStringExtra(NotificationHelper.EXTRA_IPO_ID)
+            ?.takeIf { it.isNotBlank() }
+            ?.let { return it }
+
+        val data = intent.data ?: return null
+        return when {
+            data.scheme.equals("https", ignoreCase = true) &&
+                data.host.equals("kr-mohit.github.io", ignoreCase = true) &&
+                data.path?.startsWith("/ipo-monitor") == true -> {
+                data.getQueryParameter("ipo")?.takeIf { it.isNotBlank() }
+            }
+            data.scheme.equals("ipomonitor", ignoreCase = true) &&
+                data.host.equals("ipo", ignoreCase = true) -> {
+                data.lastPathSegment?.takeIf { it.isNotBlank() }
+                    ?: data.getQueryParameter("ipo")?.takeIf { it.isNotBlank() }
+            }
+            else -> null
         }
     }
 }

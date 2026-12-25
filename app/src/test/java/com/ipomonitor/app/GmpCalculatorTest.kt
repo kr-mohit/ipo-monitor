@@ -1,5 +1,6 @@
 package com.ipomonitor.app
 
+import com.ipomonitor.app.data.database.entities.GmpRecordEntity
 import com.ipomonitor.app.data.database.entities.IpoEntity
 import com.ipomonitor.app.domain.models.IpoStatus
 import com.ipomonitor.app.utils.GmpCalculator
@@ -82,27 +83,46 @@ class GmpCalculatorTest {
     }
 
     @Test
-    fun `share text handles unavailable GMP cleanly and includes disclaimer`() {
+    fun `share text uses concise alert format with detail link`() {
         val ipo = IpoEntity(
-            id = "abc-industries",
-            ipoName = "ABC Industries IPO",
-            companyName = "ABC Industries Ltd",
-            issuePrice = 350.0,
-            priceBand = "₹335 - ₹350",
-            openingDate = "2026-12-15",
-            closingDate = "2026-12-17",
-            allotmentDate = "2026-12-18",
-            listingDate = "2026-12-22",
-            lotSize = 42,
+            id = "abc-ipo",
+            ipoName = "ABC IPO",
+            companyName = "ABC Ltd",
+            issuePrice = 100.0,
+            priceBand = "₹95 - ₹100",
+            openingDate = "2026-12-22",
+            closingDate = "2026-12-24",
+            allotmentDate = "2026-12-25",
+            listingDate = "2026-12-29",
+            lotSize = 100,
             issueSize = "₹500 Cr",
             exchange = "NSE & BSE",
             status = IpoStatus.OPEN,
             lastFetchedAt = 1_700_000_000_000L
         )
-        val text = ShareHelper.buildShareText(ipo, null)
-        assertTrue(text.contains("IPO Name: ABC Industries IPO"))
-        assertTrue(text.contains("GMP: Unavailable"))
-        assertTrue(text.contains("GMP Percentage: Unavailable"))
-        assertTrue(text.contains("GMP is unofficial and is not a guarantee of listing gains."))
+        val gmp = GmpRecordEntity(
+            ipoId = ipo.id,
+            gmpRupees = 24.0,
+            gmpPercentage = 24.0,
+            sourceName = "InvestorGain",
+            sourceUrl = "https://www.investorgain.com/",
+            sourceUpdatedAt = 1_700_000_000_000L,
+            fetchedAt = 1_700_000_000_000L,
+            snapshotDate = "2026-12-24",
+            isManualEntry = false
+        )
+
+        val expected = listOf(
+            "IPO Alert!",
+            "ABC IPO",
+            "GMP: 24%",
+            "Closing date: 24 December 2026",
+            "View Details -> https://kr-mohit.github.io/ipo-monitor/?ipo=abc-ipo"
+        ).joinToString("\n")
+        assertEquals(expected, ShareHelper.buildShareText(ipo, gmp))
+
+        val unavailableText = ShareHelper.buildShareText(ipo, null)
+        assertTrue(unavailableText.contains("IPO Alert!\nABC IPO\nGMP: Unavailable\nClosing date: 24 December 2026"))
+        assertTrue(unavailableText.contains("View Details -> https://kr-mohit.github.io/ipo-monitor/?ipo=abc-ipo"))
     }
 }

@@ -16,6 +16,8 @@ object IstTimeUtils {
     private val isoDateFormatter: DateTimeFormatter = DateTimeFormatter.ISO_LOCAL_DATE
     private val displayDateFormatter: DateTimeFormatter =
         DateTimeFormatter.ofPattern("d MMM yyyy", Locale.ENGLISH)
+    private val fullDateWithYearFormatter: DateTimeFormatter =
+        DateTimeFormatter.ofPattern("d MMMM yyyy", Locale.ENGLISH)
     private val fullDateFormatter: DateTimeFormatter =
         DateTimeFormatter.ofPattern("d MMMM", Locale.ENGLISH)
     private val displayDateTimeFormatter: DateTimeFormatter =
@@ -122,6 +124,11 @@ object IstTimeUtils {
     fun formatDateDisplay(isoDate: String?): String {
         val parsed = parseIsoDate(isoDate) ?: return "TBA"
         return parsed.format(displayDateFormatter)
+    }
+
+    fun formatFullDateDisplay(isoDate: String?): String {
+        val parsed = parseIsoDate(isoDate) ?: return "TBA"
+        return parsed.format(fullDateWithYearFormatter)
     }
 
     fun formatClosingDateNotification(isoDate: String?): String {

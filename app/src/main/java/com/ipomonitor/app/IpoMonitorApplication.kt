@@ -34,19 +34,22 @@ class IpoMonitorApplication : Application(), Configuration.Provider {
                         hourIst = settings.monitoringHourIst,
                         minuteIst = settings.monitoringMinuteIst,
                         notificationHourIst = settings.notificationHourIst,
-                        notificationMinuteIst = settings.notificationMinuteIst
+                        notificationMinuteIst = settings.notificationMinuteIst,
+                        replaceExistingPeriodic = false
                     )
-                    WorkScheduler.scheduleMissedNoonRecoveryIfNeeded(
+                    val queuedDailyRecovery = WorkScheduler.scheduleMissedNoonRecoveryIfNeeded(
                         context = this@IpoMonitorApplication,
                         lastDailyRunAt = settings.lastDailyRunAt,
                         hourIst = settings.monitoringHourIst,
                         minuteIst = settings.monitoringMinuteIst
                     )
-                    WorkScheduler.scheduleMissedThresholdNotificationIfNeeded(
-                        context = this@IpoMonitorApplication,
-                        hourIst = settings.notificationHourIst,
-                        minuteIst = settings.notificationMinuteIst
-                    )
+                    if (!queuedDailyRecovery) {
+                        WorkScheduler.scheduleMissedThresholdNotificationIfNeeded(
+                            context = this@IpoMonitorApplication,
+                            hourIst = settings.notificationHourIst,
+                            minuteIst = settings.notificationMinuteIst
+                        )
+                    }
                 }
             }
         }

@@ -20,11 +20,15 @@ import com.ipomonitor.app.data.database.entities.NotificationRecordEntity
 import com.ipomonitor.app.domain.models.NotificationType
 import com.ipomonitor.app.utils.GmpCalculator
 import com.ipomonitor.app.utils.IstTimeUtils
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 
 class NotificationHelper(
     private val context: Context,
     private val notificationDao: NotificationDao
 ) {
+    private val notificationMutex = Mutex()
+
     companion object {
         const val CHANNEL_IPO_ALERTS = "ipo_alerts_channel"
         const val CHANNEL_GMP_STATUS = "gmp_unavailable_channel"
@@ -65,20 +69,27 @@ class NotificationHelper(
         }
     }
 
+    suspend fun hasDeliveredNotification(ipoId: String, type: NotificationType): Boolean {
+        return notificationDao.countDeliveredNotifications(ipoId, type) > 0
+    }
+
     suspend fun sendAboveThresholdAlert(
         ipo: IpoEntity,
         gmp: GmpRecordEntity,
         notificationsEnabled: Boolean
-    ): Boolean {
+    ): Boolean = notificationMutex.withLock {
+        if (notificationDao.countDeliveredNotifications(ipo.id, NotificationType.GMP_ABOVE_THRESHOLD) > 0) {
+            return@withLock false
+        }
+
         val startOfToday = IstTimeUtils.startOfTodayIstMillis()
-        val alreadySent = notificationDao.countNotificationsSince(
+        val alreadyLoggedToday = notificationDao.countNotificationsSince(
             ipoId = ipo.id,
             type = NotificationType.GMP_ABOVE_THRESHOLD,
             sinceMillis = startOfToday
         ) > 0
-        if (alreadySent) return false
 
-        val pct = gmp.gmpPercentage ?: GmpCalculator.calculatePercentage(gmp.gmpRupees, ipo.issuePrice)
+        val pct = GmpCalculator.calculatePercentage(gmp.gmpRupees, ipo.issuePrice)
         val gmpRupeesText = GmpCalculator.formatRupees(gmp.gmpRupees)
         val gmpPctText = GmpCalculator.formatPercentage(pct)
         val issuePriceText = ipo.issuePrice?.let { GmpCalculator.formatRupees(it) } ?: "TBA"
@@ -96,7 +107,7 @@ class NotificationHelper(
         }
 
         val delivered = postSystemNotification(
-            notificationId = ("alert_${ipo.id}_${IstTimeUtils.todayIsoIst()}").hashCode(),
+            notificationId = ("alert_${ipo.id}").hashCode(),
             channelId = CHANNEL_IPO_ALERTS,
             title = "IPO MONITOR • ${ipo.ipoName}",
             shortText = "GMP $gmpRupeesText ($gmpPctText) • Closing $closingDateText",
@@ -105,40 +116,45 @@ class NotificationHelper(
             notificationsEnabled = notificationsEnabled
         )
 
-        notificationDao.insertNotification(
-            NotificationRecordEntity(
-                ipoId = ipo.id,
-                ipoName = ipo.ipoName,
-                notificationType = NotificationType.GMP_ABOVE_THRESHOLD,
-                gmpPercentage = pct,
-                sourceName = sourceText,
-                message = message,
-                createdAt = System.currentTimeMillis(),
-                deliveryAttempted = notificationsEnabled,
-                deliverySucceeded = delivered
+        if (delivered || !alreadyLoggedToday) {
+            notificationDao.insertNotification(
+                NotificationRecordEntity(
+                    ipoId = ipo.id,
+                    ipoName = ipo.ipoName,
+                    notificationType = NotificationType.GMP_ABOVE_THRESHOLD,
+                    gmpPercentage = pct,
+                    sourceName = sourceText,
+                    message = message,
+                    createdAt = System.currentTimeMillis(),
+                    deliveryAttempted = notificationsEnabled,
+                    deliverySucceeded = delivered
+                )
             )
-        )
-        return delivered
+        }
+        return@withLock delivered
     }
 
     suspend fun sendGmpUnavailableAlert(
         ipo: IpoEntity,
         failedCycles: Int,
         notificationsEnabled: Boolean
-    ): Boolean {
+    ): Boolean = notificationMutex.withLock {
+        if (notificationDao.countDeliveredNotifications(ipo.id, NotificationType.GMP_UNAVAILABLE_3_CYCLES) > 0) {
+            return@withLock false
+        }
+
         val startOfToday = IstTimeUtils.startOfTodayIstMillis()
-        val alreadySent = notificationDao.countNotificationsSince(
+        val alreadyLoggedToday = notificationDao.countNotificationsSince(
             ipoId = ipo.id,
             type = NotificationType.GMP_UNAVAILABLE_3_CYCLES,
             sinceMillis = startOfToday
         ) > 0
-        if (alreadySent) return false
 
         val message = "${ipo.ipoName} is closing today, but we couldn't fetch its GMP after " +
             "$failedCycles retry cycles.\n\nPlease open the app and check manually."
 
         val delivered = postSystemNotification(
-            notificationId = ("fail_${ipo.id}_${IstTimeUtils.todayIsoIst()}").hashCode(),
+            notificationId = ("fail_${ipo.id}").hashCode(),
             channelId = CHANNEL_GMP_STATUS,
             title = "IPO Monitor – GMP Unavailable",
             shortText = "${ipo.ipoName} closing today; GMP unavailable after $failedCycles cycles.",
@@ -147,20 +163,22 @@ class NotificationHelper(
             notificationsEnabled = notificationsEnabled
         )
 
-        notificationDao.insertNotification(
-            NotificationRecordEntity(
-                ipoId = ipo.id,
-                ipoName = ipo.ipoName,
-                notificationType = NotificationType.GMP_UNAVAILABLE_3_CYCLES,
-                gmpPercentage = null,
-                sourceName = null,
-                message = message,
-                createdAt = System.currentTimeMillis(),
-                deliveryAttempted = notificationsEnabled,
-                deliverySucceeded = delivered
+        if (delivered || !alreadyLoggedToday) {
+            notificationDao.insertNotification(
+                NotificationRecordEntity(
+                    ipoId = ipo.id,
+                    ipoName = ipo.ipoName,
+                    notificationType = NotificationType.GMP_UNAVAILABLE_3_CYCLES,
+                    gmpPercentage = null,
+                    sourceName = null,
+                    message = message,
+                    createdAt = System.currentTimeMillis(),
+                    deliveryAttempted = notificationsEnabled,
+                    deliverySucceeded = delivered
+                )
             )
-        )
-        return delivered
+        }
+        return@withLock delivered
     }
 
     private fun postSystemNotification(

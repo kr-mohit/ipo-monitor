@@ -57,7 +57,7 @@ class IpoDetailViewModel(
         val ipo = details?.ipo
         val latest = history.maxByOrNull { it.fetchedAt }
         val pct = latest?.let {
-            it.gmpPercentage ?: GmpCalculator.calculatePercentage(it.gmpRupees, ipo?.issuePrice)
+            GmpCalculator.calculatePercentage(it.gmpRupees, ipo?.issuePrice) ?: it.gmpPercentage
         }
         val refTs = latest?.let { it.sourceUpdatedAt ?: it.fetchedAt }
         val now = System.currentTimeMillis()

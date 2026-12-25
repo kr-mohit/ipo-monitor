@@ -78,7 +78,7 @@ class HomeViewModel(
         val mapped = allIpos.map { ipo ->
             val latestGmp = latestGmpByIpo[ipo.id]
             val pct = latestGmp?.let {
-                it.gmpPercentage ?: GmpCalculator.calculatePercentage(it.gmpRupees, ipo.issuePrice)
+                GmpCalculator.calculatePercentage(it.gmpRupees, ipo.issuePrice) ?: it.gmpPercentage
             }
             val refTs = latestGmp?.let { it.sourceUpdatedAt ?: it.fetchedAt }
             HomeIpoItem(

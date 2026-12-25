@@ -72,6 +72,9 @@ class IpoRepository(
     suspend fun getLatestGmpForIpo(ipoId: String): GmpRecordEntity? =
         gmpDao.getLatestGmpForIpo(ipoId)
 
+    suspend fun getAutoGmpForDate(ipoId: String, snapshotDate: String): GmpRecordEntity? =
+        gmpDao.getAutoGmpForDate(ipoId, snapshotDate)
+
     suspend fun refreshAllListingsAndGmp(resolveClosingTodayViaFallback: Boolean = true): RefreshSummary {
         return refreshMutex.withLock {
             val enabledSources = sourceManagerRepository.getEnabledSources()

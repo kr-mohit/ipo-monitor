@@ -203,7 +203,8 @@ class SettingsViewModel(
                     hourIst = current.monitoringHourIst,
                     minuteIst = current.monitoringMinuteIst,
                     notificationHourIst = current.notificationHourIst,
-                    notificationMinuteIst = current.notificationMinuteIst
+                    notificationMinuteIst = current.notificationMinuteIst,
+                    replaceExistingPeriodic = true
                 )
             } else {
                 WorkScheduler.cancelDailyMonitoring(context)
@@ -217,11 +218,12 @@ class SettingsViewModel(
             val current = settingsRepository.getSettings()
             if (current.dailyMonitoringEnabled) {
                 WorkScheduler.scheduleDailyMonitoring(
-                    context,
-                    current.monitoringHourIst,
-                    current.monitoringMinuteIst,
-                    current.notificationHourIst,
-                    current.notificationMinuteIst
+                    context = context,
+                    hourIst = current.monitoringHourIst,
+                    minuteIst = current.monitoringMinuteIst,
+                    notificationHourIst = current.notificationHourIst,
+                    notificationMinuteIst = current.notificationMinuteIst,
+                    replaceExistingPeriodic = true
                 )
             }
         }
@@ -233,9 +235,10 @@ class SettingsViewModel(
             val current = settingsRepository.getSettings()
             if (current.dailyMonitoringEnabled) {
                 WorkScheduler.scheduleThresholdNotification(
-                    context,
-                    current.notificationHourIst,
-                    current.notificationMinuteIst
+                    context = context,
+                    hourIst = current.notificationHourIst,
+                    minuteIst = current.notificationMinuteIst,
+                    replaceExistingPeriodic = true
                 )
             }
         }
